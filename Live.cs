@@ -29,7 +29,7 @@ public partial class MainWindow
     {
         StartDownloads();
         StartDevices();
-        _lyricTimer.Tick += (_, _) => TickLyrics();
+        _lyricTimer.Tick += NoReentry(TickLyrics);
         ShowLyricsState();
     }
 

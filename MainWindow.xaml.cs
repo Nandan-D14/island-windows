@@ -52,8 +52,8 @@ public partial class MainWindow : Window
         Left = (SystemParameters.PrimaryScreenWidth - Width) / 2;
         Top = 0;
 
-        _tick.Tick += (_, _) => OnTick();
-        _volPoll.Tick += (_, _) => PollVolume();
+        _tick.Tick += NoReentry(OnTick);
+        _volPoll.Tick += NoReentry(PollVolume);
         _hudTimer.Tick += (_, _) => { _hudTimer.Stop(); _hudOn = false; Refresh(); };
         _notifTimer.Tick += (_, _) => { _notifTimer.Stop(); _notifOn = false; Refresh(); };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _toastOn = false; Refresh(); };
@@ -100,6 +100,19 @@ public partial class MainWindow : Window
     }
 
     // ================= Window plumbing =================
+    // Repeating timers call into Windows (volume, media, notifications, COM). While such a call waits, Windows can
+    // deliver the next tick *inside* the current one; that nested again and again until the stack overflowed
+    // (crash in combase.dll). A tick that arrives while the previous one is still running is simply skipped.
+    static EventHandler NoReentry(Action work)
+    {
+        bool busy = false;
+        return (_, _) =>
+        {
+            if (busy) return;
+            busy = true;
+            try { work(); } finally { busy = false; }
+        };
+    }
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
     [DllImport("user32.dll")] static extern bool LockWorkStation();
@@ -157,7 +170,7 @@ public partial class MainWindow : Window
         RenderOptions.SetBitmapScalingMode(_glassBrush, BitmapScalingMode.Linear);
         Pill.Background = _glassBrush;
 
-        _glassTimer.Tick += (_, _) => CaptureGlass();
+        _glassTimer.Tick += NoReentry(CaptureGlass);
         _glassTimer.Start();
         CaptureGlass(); UpdateGlassView();
     }

@@ -148,7 +148,7 @@ public partial class MainWindow
         return had ? "Cancelled" : "Nothing was scheduled.";
     }
 
-    void InitPower() => _powerTimer.Tick += (_, _) => PowerTick();
+    void InitPower() => _powerTimer.Tick += NoReentry(PowerTick);
 
     void PowerTick()
     {
