@@ -475,7 +475,7 @@ public partial class MainWindow : Window
         UpdateTimerUi();
         if (_view != View.Expanded) return;
         if (_page == PageStats) UpdateStats();
-        else if (_page == PagePhone) UpdatePhoneStatus();
+        else if (_page == PagePhone) { UpdatePhoneStatus(); _ = RefreshAdbUiAsync(false); }
         else if (_page == PageMedia && _playing) UpdateProgress();
     }
 

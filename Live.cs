@@ -14,14 +14,22 @@ namespace Island;
 // Live activities in the pill: downloads, synced lyrics, device popups, privacy dots, rim flash
 public partial class MainWindow
 {
-    string? _dlLine, _lyricLine;
-    string? _liveLine => _dlLine ?? _lyricLine;
+    string? _dlLine, _lyricLine, _watchLine;
+    string? _liveLine => _watchLine ?? _dlLine ?? _lyricLine;
 
     void SetLiveLine(string? dl, string? lyric)
     {
         bool before = _liveLine != null;
         _dlLine = dl; _lyricLine = lyric;
         if (before != (_liveLine != null)) { _view = (View)(-1); Refresh(); }   // pill changes width
+        else if (_liveLine != null && LiveText.Visibility == Visibility.Visible) LiveText.Text = _liveLine;
+    }
+
+    void SetWatchLine(string? watch)
+    {
+        bool before = _liveLine != null;
+        _watchLine = watch;
+        if (before != (_liveLine != null)) { _view = (View)(-1); Refresh(); }
         else if (_liveLine != null && LiveText.Visibility == Visibility.Visible) LiveText.Text = _liveLine;
     }
 

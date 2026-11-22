@@ -31,6 +31,7 @@ public partial class MainWindow
     {
         if (_ai.RemoteOn) StartRemote();
         RenderRemote();
+        InitPhoneAdb();
     }
 
     void OnPhoneToggle(object s, RoutedEventArgs e)
@@ -70,7 +71,9 @@ public partial class MainWindow
     {
         if (_remote == null) { PhoneAddr.Text = ""; return; }
         var ago = DateTime.Now - _phoneSeen;
-        PhoneAddr.Text = RemoteUrl() + (_phoneSeen == default ? "  \u00B7  no phone yet" : ago.TotalSeconds < 15 ? "  \u00B7  phone connected" : $"  \u00B7  last seen {(ago.TotalMinutes < 1 ? $"{ago.Seconds}s" : ago.TotalHours < 1 ? $"{(int)ago.TotalMinutes}m" : $"{(int)ago.TotalHours}h")} ago");
+        var ts = TailscaleIp();
+        var urls = RemoteUrl() + (ts != null ? $"  \u00B7  Tailscale: http://{ts}:{_remotePort}/" : "");
+        PhoneAddr.Text = urls + (_phoneSeen == default ? "  \u00B7  no phone yet" : ago.TotalSeconds < 15 ? "  \u00B7  phone connected" : $"  \u00B7  last seen {(ago.TotalMinutes < 1 ? $"{ago.Seconds}s" : ago.TotalHours < 1 ? $"{(int)ago.TotalMinutes}m" : $"{(int)ago.TotalHours}h")} ago");
     }
 
     static ImageSource Qr(string text)
@@ -101,13 +104,27 @@ public partial class MainWindow
         return "127.0.0.1";
     }
 
+    static string? TailscaleIp()
+    {
+        foreach (var ni in NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up))
+            foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                if (ua.Address.AddressFamily == AddressFamily.InterNetwork)
+                {
+                    var b = ua.Address.GetAddressBytes();
+                    if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return ua.Address.ToString();
+                }
+        return null;
+    }
+
     static bool IsLan(IPAddress a)
     {
         if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
         if (IPAddress.IsLoopback(a)) return true;
         if (a.AddressFamily == AddressFamily.InterNetworkV6) return a.IsIPv6LinkLocal || a.IsIPv6UniqueLocal;
         var b = a.GetAddressBytes();
-        return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254);
+        // private LAN + link-local + Tailscale CGNAT (100.64.0.0/10)
+        return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254)
+            || (b[0] == 100 && b[1] >= 64 && b[1] <= 127);
     }
 
     // ================= Server =================
@@ -331,6 +348,8 @@ public partial class MainWindow
             ["routines"] = new JsonArray(_routines.Select(r => (JsonNode)r.Name).ToArray()),
             ["chat"] = new JsonArray(_phoneChat.Select(c => (JsonNode)new JsonObject { ["who"] = c.who, ["text"] = c.text }).ToArray()),
             ["notifs"] = new JsonArray(_notifs.Take(15).Select(n => (JsonNode)new JsonObject { ["app"] = n.App, ["title"] = n.Title, ["body"] = n.Body, ["ago"] = Ago(n.At), ["unread"] = !n.Read }).ToArray()),
+            ["inbox"] = new JsonArray(_phoneInbox.Take(8).Select(i => (JsonNode)new JsonObject { ["text"] = i.text, ["ago"] = Ago(i.at) }).ToArray()),
+            ["ring"] = DateTime.Now < _phoneRingUntil,
         };
     }
 
@@ -383,6 +402,7 @@ input[type=range]{width:100%;accent-color:#fff;height:28px}
     <button data-do="minimize_all">Show desktop</button>
     <button data-do="lock_pc">&#128274; Lock PC</button>
   </div><div class="dim" id="timer" style="margin-top:10px"></div><div class="chips" id="routines" style="margin-top:10px"></div></div>
+  <div class="card" id="inboxCard" style="display:none"><div class="dim" style="margin-bottom:6px">Sent from PC</div><div id="inbox"></div></div>
   <div class="card"><div class="dim" style="margin-bottom:6px">Notifications</div><div id="notifs"><div class="dim">None</div></div></div>
   <div class="card"><div class="dim" style="margin-bottom:6px">Gemini</div><div id="chat"></div>
     <div class="inrow"><input id="q" placeholder="Ask or tell the PC to do something" enterkeyhint="send"><button id="send">Send</button></div></div>
@@ -421,6 +441,8 @@ const ch=$("chat"),atEnd=ch.scrollTop+ch.clientHeight>=ch.scrollHeight-20;if(!bu
 const nf=$("notifs");nf.replaceChildren(...(s.notifs.length?s.notifs:[null]).map(n=>{const d=document.createElement("div");if(!n){d.className="dim";d.textContent="None";return d}d.className="msg";
 const h=document.createElement("div");h.className="dim";h.textContent=n.app+" \u00B7 "+n.ago;const t=document.createElement("div");t.textContent=n.title;if(n.unread)t.style.fontWeight="600";d.append(h,t);
 if(n.body){const b=document.createElement("div");b.className="dim";b.textContent=n.body;d.append(b)}return d}));
+if(s.inbox&&s.inbox.length){$("inboxCard").style.display="";$("inbox").replaceChildren(...s.inbox.map(x=>{const d=document.createElement("div");d.className="msg row";const sp=document.createElement("span");sp.style.flex="1";sp.style.wordBreak="break-all";sp.textContent=x.text;const b=document.createElement("button");b.textContent=/^https?:\/\//i.test(x.text)?"Open":"Copy";b.onclick=()=>{if(/^https?:\/\//i.test(x.text))location.href=x.text;else navigator.clipboard&&navigator.clipboard.writeText(x.text)};d.append(sp,b);return d}))}else $("inboxCard").style.display="none";
+if(s.ring){navigator.vibrate&&navigator.vibrate([400,200,400]);try{const ac=new(window.AudioContext||window.webkitAudioContext)(),o=ac.createOscillator();o.frequency.value=880;o.connect(ac.destination);o.start();setTimeout(()=>{o.stop();ac.close()},600)}catch(e){}}
 if(s.ask){$("askhead").textContent=s.ask.head;$("askwhat").textContent=s.ask.what;$("askwhy").textContent=s.ask.why;$("ask").style.display="flex";if(lastAsk!=s.ask.id){lastAsk=s.ask.id;navigator.vibrate&&navigator.vibrate(200)}}else $("ask").style.display="none"}
 async function refresh(){if(document.hidden)return;try{render(await api("/api/state"))}catch(e){}}
 async function act(tool,args){try{render(await api("/api/do",{tool,args:args||{}}))}catch(e){}}

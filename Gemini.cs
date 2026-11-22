@@ -42,6 +42,7 @@ class AiSettings
     public bool ChatPopPin { get; set; } = true;      // pop-out chat stays on top
     public bool ChatPopped { get; set; }              // reopen the pop-out at start
     public bool AlwaysTop { get; set; }               // never tuck away over full-screen apps; stay on top of everything
+    public string PhoneAdbAddr { get; set; } = "";    // Android Wireless Debugging ip:port for auto-reconnect
 
     // phone pairing secret, encrypted with DPAPI like the API key
     [System.Text.Json.Serialization.JsonIgnore]
@@ -119,35 +120,46 @@ static class Gemini
     }
 
     // ---------- model fallback: free keys have a separate daily quota per model, and new models get overloaded ----------
-    static readonly string[] Fallbacks = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"];
+    static readonly string[] Fallbacks =
+    [
+        "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
+        "gemini-3.6-flash", "gemini-3.5-flash", "gemma-4-26b-a4b-it", "gemma-4-31b-it",
+        "gemini-2.5-flash", "gemini-2.5-flash-lite"
+    ];
     static readonly Dictionary<string, DateTime> Cooldown = [];
     public static string LastModel = "";
 
     static async Task<string> Generate(string key, string model, JsonObject payload)
     {
-        var chain = new[] { model }.Concat(Fallbacks).Distinct()
+        var chain = new[] { model }.Concat(Fallbacks).Where(m => m != "").Distinct()
             .Where(m => !Cooldown.TryGetValue(m, out var until) || until < DateTime.Now).ToList();
-        if (chain.Count == 0) chain = [model];
+        if (chain.Count == 0) chain = [Fallbacks[0]];
         int lastCode = 0; string lastErr = "", lastBody = "";
         foreach (var m in chain)
         {
             for (int attempt = 0; attempt < 2; attempt++)
             {
-                var req = new HttpRequestMessage(HttpMethod.Post, $"{Base}/models/{m}:generateContent")
-                { Content = new StringContent(ForModel(payload, m).ToJsonString(), Encoding.UTF8, "application/json") };
-                req.Headers.Add("x-goog-api-key", key);
-                var res = await SendRetry(req);
-                var body = await res.Content.ReadAsStringAsync();
-                if (res.IsSuccessStatusCode) { LastModel = m; return body; }
-                lastCode = (int)res.StatusCode; lastErr = ErrorOf(body); lastBody = body;
-                // earlier turns may carry another model's thought signatures: drop them once and retry
-                if (lastCode == 400 && attempt == 0 && body.Contains("ignature")) { StripSignatures(payload); continue; }
+                try
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(18));
+                    var req = new HttpRequestMessage(HttpMethod.Post, $"{Base}/models/{m}:generateContent")
+                    { Content = new StringContent(ForModel(payload, m).ToJsonString(), Encoding.UTF8, "application/json") };
+                    req.Headers.Add("x-goog-api-key", key);
+                    var res = await Http.SendAsync(req, cts.Token);
+                    var body = await res.Content.ReadAsStringAsync(cts.Token);
+                    if (res.IsSuccessStatusCode) { LastModel = m; return body; }
+                    lastCode = (int)res.StatusCode; lastErr = ErrorOf(body); lastBody = body;
+                    // earlier turns may carry another model's thought signatures: drop them once and retry
+                    if (lastCode == 400 && attempt == 0 && body.Contains("ignature")) { StripSignatures(payload); continue; }
+                }
+                catch (Exception ex) { lastCode = 503; lastErr = ex.Message; }
                 break;
             }
-            if (lastCode == 429) Cooldown[m] = DateTime.Now + RetryAfter(lastBody);      // quota used up
-            else if (lastCode is 500 or 503) Cooldown[m] = DateTime.Now.AddMinutes(2); // busy
-            else if (lastCode == 404) Cooldown[m] = DateTime.Now.AddHours(12);    // model not available for this key
-            else throw new Exception(lastErr);                                    // a real error (bad request etc.)
+            if (lastCode == 429 && !lastBody.Contains("prepayment", StringComparison.OrdinalIgnoreCase)) Cooldown[m] = DateTime.Now + RetryAfter(lastBody); // quota used up
+            else if (lastCode is 500 or 503) Cooldown[m] = DateTime.Now.AddMinutes(5); // busy or timed out
+            else if (lastCode == 404 || lastBody.Contains("prepayment", StringComparison.OrdinalIgnoreCase) || lastBody.Contains("Interactions API", StringComparison.OrdinalIgnoreCase))
+                Cooldown[m] = DateTime.Now.AddHours(12); // model not usable on this key → try next model
+            else Cooldown[m] = DateTime.Now.AddMinutes(5);
         }
         throw new Exception(lastCode == 429
             ? "Gemini's free limit is used up for now (it resets daily). Add billing to your key for more."
@@ -187,25 +199,31 @@ static class Gemini
     // same as Generate(), but streams: onText gets each piece of the answer as it's written
     static async Task<JsonObject> GenerateStream(string key, string model, JsonObject payload, Action<string> onText)
     {
-        var chain = new[] { model }.Concat(Fallbacks).Distinct()
+        var chain = new[] { model }.Concat(Fallbacks).Where(m => m != "").Distinct()
             .Where(m => !Cooldown.TryGetValue(m, out var until) || until < DateTime.Now).ToList();
-        if (chain.Count == 0) chain = [model];
+        if (chain.Count == 0) chain = [Fallbacks[0]];
         int lastCode = 0; string lastErr = "", lastBody = "";
         foreach (var m in chain)
         {
             for (int attempt = 0; attempt < 2; attempt++)
             {
-                var req = new HttpRequestMessage(HttpMethod.Post, $"{Base}/models/{m}:streamGenerateContent?alt=sse")
-                { Content = new StringContent(ForModel(payload, m).ToJsonString(), Encoding.UTF8, "application/json") };
-                req.Headers.Add("x-goog-api-key", key);
-                var res = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
-                if (!res.IsSuccessStatusCode)
+                HttpResponseMessage res;
+                try
                 {
-                    var body = await res.Content.ReadAsStringAsync();
-                    lastCode = (int)res.StatusCode; lastErr = ErrorOf(body); lastBody = body;
-                    if (lastCode == 400 && attempt == 0 && body.Contains("ignature")) { StripSignatures(payload); continue; }
-                    break;
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(18));
+                    var req = new HttpRequestMessage(HttpMethod.Post, $"{Base}/models/{m}:streamGenerateContent?alt=sse")
+                    { Content = new StringContent(ForModel(payload, m).ToJsonString(), Encoding.UTF8, "application/json") };
+                    req.Headers.Add("x-goog-api-key", key);
+                    res = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                    if (!res.IsSuccessStatusCode)
+                    {
+                        var body = await res.Content.ReadAsStringAsync(cts.Token);
+                        lastCode = (int)res.StatusCode; lastErr = ErrorOf(body); lastBody = body;
+                        if (lastCode == 400 && attempt == 0 && body.Contains("ignature")) { StripSignatures(payload); continue; }
+                        break;
+                    }
                 }
+                catch (Exception ex) { lastCode = 503; lastErr = ex.Message; break; }
                 LastModel = m;
                 var parts = new JsonArray();
                 using var reader = new StreamReader(await res.Content.ReadAsStreamAsync());
@@ -232,10 +250,11 @@ static class Gemini
                 }
                 return new JsonObject { ["role"] = "model", ["parts"] = parts };
             }
-            if (lastCode == 429) Cooldown[m] = DateTime.Now + RetryAfter(lastBody);
-            else if (lastCode is 500 or 503) Cooldown[m] = DateTime.Now.AddMinutes(2);
-            else if (lastCode == 404) Cooldown[m] = DateTime.Now.AddHours(12);
-            else throw new Exception(lastErr);
+            if (lastCode == 429 && !lastBody.Contains("prepayment", StringComparison.OrdinalIgnoreCase)) Cooldown[m] = DateTime.Now + RetryAfter(lastBody);
+            else if (lastCode is 500 or 503) Cooldown[m] = DateTime.Now.AddMinutes(5);
+            else if (lastCode == 404 || lastBody.Contains("prepayment", StringComparison.OrdinalIgnoreCase) || lastBody.Contains("Interactions API", StringComparison.OrdinalIgnoreCase))
+                Cooldown[m] = DateTime.Now.AddHours(12);
+            else Cooldown[m] = DateTime.Now.AddMinutes(5);
         }
         throw new Exception(lastCode == 429
             ? "Gemini's free limit is used up for now (it resets daily). Add billing to your key for more."
@@ -246,7 +265,7 @@ static class Gemini
     public static async Task<string> AskStream(string key, string model, string system, JsonArray history, JsonArray tools,
                                                Func<string, JsonObject, Task<string>> exec, Action<string> onText)
     {
-        for (int round = 0; round < 5; round++)
+        for (int round = 0; round < 15; round++)
         {
             var payload = new JsonObject
             {
@@ -293,12 +312,13 @@ static class Gemini
         }
         static double Rank(string n) => Ver(n) * 10 - (n.Contains("preview") || n.Contains("exp") ? 1 : 0);
 
-        string[] skip = ["image", "tts", "live", "audio", "lite", "embedding", "robotics", "computer"];
-        var text = models.Where(m => m.methods.Contains("generateContent") && m.name.Contains("flash") && !skip.Any(m.name.Contains))
-                         .OrderByDescending(m => Rank(m.name)).Select(m => m.name).FirstOrDefault() ?? "gemini-2.5-flash";
-        var live = models.Where(m => m.methods.Contains("bidiGenerateContent"))
-                         .OrderByDescending(m => Rank(m.name) + (m.name.Contains("native-audio") ? 0.5 : 0))
-                         .Select(m => m.name).FirstOrDefault() ?? "";
+        string[] preferredText = ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.5-flash", "gemma-4-26b-a4b-it", "gemma-4-31b-it", "gemini-2.5-flash"];
+        var availText = models.Where(m => m.methods.Contains("generateContent")).Select(m => m.name).ToHashSet();
+        var text = preferredText.FirstOrDefault(availText.Contains) ?? "gemini-3-flash-preview";
+
+        string[] preferredLive = ["gemini-3.8-live", "gemini-3.8-live-extended-thinking", "gemini-3.5-live-translate-preview", "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-latest"];
+        var availLive = models.Where(m => m.methods.Contains("bidiGenerateContent")).Select(m => m.name).ToHashSet();
+        var live = preferredLive.FirstOrDefault(availLive.Contains) ?? "";
         return (text, live);
     }
 
@@ -306,7 +326,7 @@ static class Gemini
     public static async Task<string> Ask(string key, string model, string system, JsonArray history, JsonArray tools,
                                          Func<string, JsonObject, Task<string>> exec)
     {
-        for (int round = 0; round < 5; round++)
+        for (int round = 0; round < 15; round++)
         {
             var payload = new JsonObject
             {
@@ -400,7 +420,7 @@ static class Gemini
                 ["role"] = "user",
                 ["parts"] = new JsonArray(
                     new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = "image/jpeg", ["data"] = Convert.ToBase64String(jpg) } },
-                    new JsonObject { ["text"] = "This is the user's screen. A red ring marks their mouse pointer: words like this/here/that refer to what is under or next to it. " + question + " Answer briefly." })
+                    new JsonObject { ["text"] = "This is the user's screen (normalized coordinate grid: 0,0 is top-left and 1000,1000 is bottom-right). A red ring marks their mouse pointer: words like this/here/that refer to what is under or next to it. If the question asks where to click, type, or interact, include the exact (x, y) center coordinates in 0..1000 range for each relevant button/input. " + question + " Answer briefly." })
             })
         };
         var body = await Generate(key, model, payload);
@@ -441,36 +461,87 @@ sealed class LiveSession : IDisposable
     public event Action<float>? Level, OutLevel;
     public Func<string, JsonObject, Task<string>>? Exec;
     public DateTime LastActivity = DateTime.Now;
-    public bool Speaking => _buf != null && _buf.BufferedDuration.TotalMilliseconds > 60;
-    bool _drop;        // after an interrupt: discard the rest of the current model reply
-    int _loud;         // consecutive mic chunks that sound like the user while the model is speaking
-    public bool Paused; // session stays open, mic audio isn't sent
+    public bool Speaking => (_buf != null && _buf.BufferedDuration.TotalMilliseconds > 20) || Environment.TickCount64 < _speakingUntil;
+    long _speakingUntil; // covers Windows mixer + Bluetooth speaker delay after the buffer empties
+    int _tailMs = 170;   // ~170 ms on laptop/wired speakers, ~320 ms on Bluetooth
+    bool _drop;          // after an interrupt: discard the rest of the current model reply
+    int _loud;           // consecutive mic chunks that sound like the user while the model is speaking
+    public bool Paused;  // session stays open, mic audio isn't sent
     long _muteUntil;     // ignore the mic briefly (our own start chime)
     public void MuteMic(int ms) => _muteUntil = Environment.TickCount64 + ms;
     public event Action? BargedIn;
 
-    // ---- interruption-aware listening ----
-    // While Gemini talks its own voice leaks from the speakers into the mic. Instead of a fixed loudness bar,
-    // learn how much echo this PC has (mic level vs. playback level) and the room's noise floor, and only treat
-    // sound clearly above both as you talking. Gemini dips its voice at the first sign of you and stops if you
-    // keep going; the half second before that is kept so your first word isn't lost.
-    static float _echoK = 0.5f;   // mic level per unit of playback level (learned, kept for the app's lifetime)
-    static float _noise = 0.01f;  // background level when nobody talks
-    float _outPeak;               // recent playback loudness (the speaker plays a little after we read it)
-    readonly Queue<byte[]> _preroll = new();
+    // ---- interruption-aware listening (laptop speakers + Bluetooth) ----
+    // Keep sending clean 16 kHz silence while Gemini speaks so its server VAD stays primed for your very first word,
+    // boost quiet laptop mics automatically, and keep 1 lead-in chunk so barge-in never clips your first syllable.
+    static readonly string Silence100ms = Convert.ToBase64String(new byte[3200]);
+    static float _echoK = 0.65f;  // mic level per unit of playback level (learned, kept for the app's lifetime)
+    static float _noise = 0.008f; // background level when nobody talks
+    static float _micGain = 2.4f; // auto-gain for quiet laptop mic arrays (1x..4.8x)
+    readonly Queue<(long at, float lvl)> _outHist = new();
+    readonly Queue<byte[]> _bargeChunks = new();
+    byte[]? _leadChunk;
     Meter? _meter;
 
+    static string BoostBase64(ReadOnlySpan<byte> pcm, float g)
+    {
+        if (g <= 1.05f) return Convert.ToBase64String(pcm);
+        var buf = new byte[pcm.Length];
+        for (int i = 0; i + 1 < pcm.Length; i += 2)
+        {
+            int v = (int)(BitConverter.ToInt16(pcm.Slice(i, 2)) * g);
+            short s = (short)Math.Clamp(v, short.MinValue, short.MaxValue);
+            buf[i] = (byte)s; buf[i + 1] = (byte)(s >> 8);
+        }
+        return Convert.ToBase64String(buf);
+    }
+
+    float RecentOutPeak()
+    {
+        long cutoff = Environment.TickCount64 - (_tailMs + 160);
+        float max = 0;
+        lock (_outHist)
+        {
+            while (_outHist.Count > 0 && _outHist.Peek().at < cutoff) _outHist.Dequeue();
+            foreach (var x in _outHist) if (x.lvl > max) max = x.lvl;
+        }
+        return max;
+    }
+
+    static bool IsBluetoothSpeaker()
+    {
+        try
+        {
+            using var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+            using var dev = en.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Render, NAudio.CoreAudioApi.Role.Multimedia);
+            var n = (dev.FriendlyName ?? "") + " " + (dev.DeviceFriendlyName ?? "");
+            return n.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase)
+                || n.Contains("Hands-Free", StringComparison.OrdinalIgnoreCase)
+                || n.Contains("Headset", StringComparison.OrdinalIgnoreCase)
+                || (!n.Contains("Realtek", StringComparison.OrdinalIgnoreCase) && !n.Contains("Intel", StringComparison.OrdinalIgnoreCase) && !n.Contains("Internal", StringComparison.OrdinalIgnoreCase) && !n.Contains("Speakers (", StringComparison.OrdinalIgnoreCase));
+        }
+        catch { return true; }
+    }
+
     // stop Gemini mid-sentence (tap orb, double-tap Alt, or talking over it)
-    public void Interrupt()
+    public void Interrupt(bool voiceBarge = false)
     {
         _drop = true; _dropAt = DateTime.Now;
+        _speakingUntil = 0;
+        if (!voiceBarge) MuteMic(_tailMs); // manual tap/hotkey: swallow any audio still in the Bluetooth/Windows buffer
+        lock (_outHist) _outHist.Clear();
         _buf?.ClearBuffer();
         if (_meter != null) _meter.Gain = 1;
     }
     DateTime _dropAt;
 
     // voice fallbacks if the main Live model is busy / out of quota
-    static readonly string[] LiveFallbacks = ["gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-latest"];
+    static readonly string[] LiveFallbacks =
+    [
+        "gemini-3.8-live", "gemini-3.8-live-extended-thinking",
+        "gemini-3.5-live-translate-preview", "gemini-3.1-flash-live-preview",
+        "gemini-2.5-flash-native-audio-latest"
+    ];
     string _key = "", _system = "";
     public string Voice = "";   // prebuilt voice name, "" = model default
     JsonArray _tools = [];
@@ -490,9 +561,23 @@ sealed class LiveSession : IDisposable
         }
         if (err != "") throw new Exception(err);
 
+        _tailMs = IsBluetoothSpeaker() ? 320 : 170;
         _buf = new BufferedWaveProvider(new WaveFormat(24000, 16, 1), TimeSpan.FromSeconds(90)) { DiscardOnBufferOverflow = true };
         _out = new WaveOutEvent { BufferMilliseconds = 60, NumberOfBuffers = 2 };
-        _meter = new Meter(_buf, l => { _outPeak = Math.Max(l, _outPeak * 0.8f); OutLevel?.Invoke(l); });
+        _meter = new Meter(_buf, l =>
+        {
+            long now = Environment.TickCount64;
+            if (l > 0.008f)
+            {
+                _speakingUntil = now + _tailMs;
+                lock (_outHist)
+                {
+                    _outHist.Enqueue((now, l));
+                    while (_outHist.Count > 40) _outHist.Dequeue();
+                }
+            }
+            OutLevel?.Invoke(l);
+        });
         _out.Init(_meter); _out.Play();
 
         _mic = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 100 };
@@ -514,18 +599,19 @@ sealed class LiveSession : IDisposable
             await ws.ConnectAsync(new Uri("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"), to.Token);
             var old = _ws; _ws = ws;
             try { old.Abort(); old.Dispose(); } catch { }
+            bool textOnly = model.Contains("transcribe", StringComparison.OrdinalIgnoreCase);
+            var genCfg = new JsonObject { ["responseModalities"] = new JsonArray(textOnly ? "TEXT" : "AUDIO") };
+            if (Voice != "" && !textOnly)
+                genCfg["speechConfig"] = new JsonObject { ["voiceConfig"] = new JsonObject { ["prebuiltVoiceConfig"] = new JsonObject { ["voiceName"] = Voice } } };
+            if (model.Contains("extended-thinking", StringComparison.OrdinalIgnoreCase))
+                genCfg["thinkingConfig"] = new JsonObject { ["thinkingLevel"] = "low" };
+
             await Send(new JsonObject
             {
                 ["setup"] = new JsonObject
                 {
                     ["model"] = "models/" + model,
-                    ["generationConfig"] = Voice == ""
-                        ? new JsonObject { ["responseModalities"] = new JsonArray("AUDIO") }
-                        : new JsonObject
-                        {
-                            ["responseModalities"] = new JsonArray("AUDIO"),
-                            ["speechConfig"] = new JsonObject { ["voiceConfig"] = new JsonObject { ["prebuiltVoiceConfig"] = new JsonObject { ["voiceName"] = Voice } } }
-                        },
+                    ["generationConfig"] = genCfg,
                     ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = _system }) },
                     ["tools"] = new JsonArray(new JsonObject { ["functionDeclarations"] = _tools.DeepClone() }),
                     ["inputAudioTranscription"] = new JsonObject(),
@@ -534,7 +620,13 @@ sealed class LiveSession : IDisposable
                     // your speech interrupts Gemini; a short pause (or a breath) doesn't end your turn
                     ["realtimeInputConfig"] = new JsonObject
                     {
-                        ["automaticActivityDetection"] = new JsonObject { ["prefixPaddingMs"] = 300, ["silenceDurationMs"] = 800 },
+                        ["automaticActivityDetection"] = new JsonObject
+                        {
+                            ["startOfSpeechSensitivity"] = "START_SENSITIVITY_HIGH",
+                            ["endOfSpeechSensitivity"] = "END_SENSITIVITY_LOW",
+                            ["prefixPaddingMs"] = 300,
+                            ["silenceDurationMs"] = 750
+                        },
                         ["activityHandling"] = "START_OF_ACTIVITY_INTERRUPTS"
                     },
                     ["contextWindowCompression"] = new JsonObject { ["slidingWindow"] = new JsonObject() } // long chats don't hit the context limit
@@ -583,51 +675,71 @@ sealed class LiveSession : IDisposable
 
     void OnMic(object? s, WaveInEventArgs e)
     {
-        // RMS level for the orb animation
+        // RMS level for the orb animation + auto-gain
         double sum = 0; int n = e.BytesRecorded / 2;
         for (int i = 0; i < e.BytesRecorded; i += 2) { short v = BitConverter.ToInt16(e.Buffer, i); sum += v * v; }
-        var level = (float)Math.Min(1, Math.Sqrt(sum / Math.Max(1, n)) / 6000);
+        double rms = Math.Sqrt(sum / Math.Max(1, n));
+        var level = (float)Math.Min(1, rms / 6000);
         Level?.Invoke(level);
-        if (Paused || Environment.TickCount64 < _muteUntil) return;
+        if (Paused) return;
+        if (Environment.TickCount64 < _muteUntil)
+        {
+            _ = Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audio"] = new JsonObject { ["data"] = Silence100ms, ["mimeType"] = "audio/pcm;rate=16000" } } });
+            return;
+        }
 
         if (Speaking)
         {
-            var chunk = e.Buffer.AsSpan(0, e.BytesRecorded).ToArray();
-            _preroll.Enqueue(chunk);
-            while (_preroll.Count > 6) _preroll.Dequeue(); // last ~600 ms
-            float echo = _echoK * _outPeak;
-            float bar = Math.Max(_noise * 4 + 0.03f, echo * 2.2f + 0.04f);
+            float outPeak = RecentOutPeak();
+            float echo = _echoK * outPeak;
+            float bar = Math.Max(_noise * 3.2f + 0.024f, echo * 2.0f + 0.032f);
             if (level <= bar)
             {
-                // only Gemini (and the room): learn the echo, let its voice come back up
-                if (_outPeak > 0.05f)
+                // only learn echo when sound looks like speaker bleed (not a brief word from you)
+                if (outPeak > 0.03f && level > _noise * 1.5f && level < echo * 1.6f + 0.04f)
                 {
-                    float r = Math.Clamp(level / _outPeak, 0.02f, 3f);
-                    _echoK += (r - _echoK) * (r > _echoK ? 0.05f : 0.02f);
+                    float r = Math.Clamp(level / outPeak, 0.08f, 1.8f);
+                    _echoK += (r - _echoK) * (r > _echoK ? 0.10f : 0.02f);
                 }
                 _loud = Math.Max(0, _loud - 1);
-                if (_loud == 0 && _meter != null) _meter.Gain = 1;
+                if (_loud == 0)
+                {
+                    _bargeChunks.Clear();
+                    _leadChunk = e.Buffer.AsSpan(0, e.BytesRecorded).ToArray();
+                    if (_meter != null) _meter.Gain = 1;
+                }
+                // keep Gemini's server VAD fed with clean silence so your next turn starts instantaneously
+                _ = Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audio"] = new JsonObject { ["data"] = Silence100ms, ["mimeType"] = "audio/pcm;rate=16000" } } });
                 return;
             }
+            if (_loud == 0 && _leadChunk != null) { _bargeChunks.Enqueue(_leadChunk); _leadChunk = null; }
             _loud++;
-            if (_meter != null) _meter.Gain = 0.3f; // first sign of you: Gemini gets quieter right away
-            if (_loud < 3) return;                  // ~300 ms of you talking = a real interruption
-            _loud = 0;
-            Interrupt();
-            BargedIn?.Invoke();
-            // send what you said while it was talking, so the server hears the start of your sentence
-            while (_preroll.Count > 0)
+            _bargeChunks.Enqueue(e.Buffer.AsSpan(0, e.BytesRecorded).ToArray());
+            while (_bargeChunks.Count > 4) _bargeChunks.Dequeue();
+            if (_meter != null) _meter.Gain = 0.25f; // first sign of you: Gemini gets quieter right away
+            if (_loud < 3)                           // ~300 ms clearly louder than the speaker = real barge-in
             {
-                var pre = _preroll.Dequeue();
-                _ = Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audio"] = new JsonObject { ["data"] = Convert.ToBase64String(pre), ["mimeType"] = "audio/pcm;rate=16000" } } });
+                _ = Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audio"] = new JsonObject { ["data"] = Silence100ms, ["mimeType"] = "audio/pcm;rate=16000" } } });
+                return;
+            }
+            _loud = 0;
+            Interrupt(voiceBarge: true);
+            BargedIn?.Invoke();
+            while (_bargeChunks.Count > 0)
+            {
+                var pre = _bargeChunks.Dequeue();
+                _ = Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audio"] = new JsonObject { ["data"] = BoostBase64(pre, _micGain), ["mimeType"] = "audio/pcm;rate=16000" } } });
             }
             return;
         }
-        _preroll.Clear();
+        _bargeChunks.Clear();
+        _leadChunk = null;
         _loud = 0;
         // room noise floor: falls fast, rises slowly (speech doesn't drag it up)
         _noise += (level - _noise) * (level < _noise ? 0.1f : 0.005f);
-        var b64 = Convert.ToBase64String(e.Buffer, 0, e.BytesRecorded);
+        bool speech = rms > Math.Max(85, _noise * 6000 * 2.0);
+        if (speech) _micGain = (float)(_micGain * 0.85 + Math.Clamp(2800 / rms, 1.0, 4.8) * 0.15);
+        var b64 = BoostBase64(e.Buffer.AsSpan(0, e.BytesRecorded), speech ? _micGain : 1f);
         _ = Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audio"] = new JsonObject { ["data"] = b64, ["mimeType"] = "audio/pcm;rate=16000" } } });
     }
 
@@ -738,10 +850,11 @@ sealed class LiveSession : IDisposable
             for (int i = 0; i + 1 < r; i += 2)
             {
                 short v = BitConverter.ToInt16(buffer.Slice(i, 2));
-                sum += v * v;
                 // glide toward the target gain (no clicks)
                 _g += (Gain - _g) * 0.004f;
-                if (_g < 0.999f) BitConverter.TryWriteBytes(buffer.Slice(i, 2), (short)(v * _g));
+                short scaled = _g < 0.999f ? (short)(v * _g) : v;
+                if (_g < 0.999f) BitConverter.TryWriteBytes(buffer.Slice(i, 2), scaled);
+                sum += scaled * scaled; // report actual speaker loudness (after gain dip)
             }
             report((float)Math.Min(1, Math.Sqrt(sum / Math.Max(1, n)) / 5000));
             return r;

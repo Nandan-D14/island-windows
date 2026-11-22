@@ -47,6 +47,16 @@ static class ScreenGrab
     // same rule for the active-window hint Gemini gets
     public static bool IsPrivate(string title, string proc) => PrivateTitle.IsMatch(title) || PrivateProcs.Contains(proc.ToLowerInvariant());
 
+    public static (int w, int h) DesktopSize()
+    {
+        var dc = GetDC(IntPtr.Zero);
+        try { return (Math.Max(1, GetDeviceCaps(dc, 118)), Math.Max(1, GetDeviceCaps(dc, 117))); }
+        finally { ReleaseDC(IntPtr.Zero, dc); }
+    }
+
+    public static bool IsPrivateAt(int px, int py) =>
+        PrivateRects().Any(r => px >= r.L && px <= r.R && py >= r.T && py <= r.B);
+
     static List<Rc> PrivateRects()
     {
         var list = new List<Rc>();

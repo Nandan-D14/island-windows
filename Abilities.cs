@@ -65,8 +65,13 @@ public partial class MainWindow
         Tool("delete_routine", "Delete a routine.", ("name", "string", "routine name")),
         Tool("get_selected_text", "Get the text the user has selected in the app in front (for 'summarize/translate/reply to this')."),
         Tool("list_controls", "List clickable buttons and fields inside an app window.", ("window", "string", "app or window title")),
-        Tool("click_control", "Click a button/menu/tab inside an app by its name (use list_controls first).", ("window", "string", "app or window title"), ("control", "string", "button name")),
-        Tool("type_text", "Type text into an app (into a named field, or wherever the cursor is).", ("window", "string", "app or window title"), ("field", "string", "field name or empty"), ("text", "string", "text to type")),
+        Tool("click_control", "Click a button/menu/tab inside an app by its name (falls back to real mouse click on its visual bounds if needed).", ("window", "string", "app or window title"), ("control", "string", "button name")),
+        OptTool("type_text", "Type text into an app (into a named field, or wherever the cursor currently is), optionally pressing Enter after.",
+            ["text"],
+            ("text", "string", "text to type"),
+            ("window", "string", "app or window title, or empty for the active app"),
+            ("field", "string", "field name or empty"),
+            ("press_enter", "boolean", "true to press Enter after typing (e.g. search or send)")),
     ];
 
     async Task<string?> ExecMore(string name, JsonObject a)
@@ -163,13 +168,41 @@ public partial class MainWindow
                 case "delete_routine": { int n = _routines.RemoveAll(r => r.Name.Equals(S("name"), StringComparison.OrdinalIgnoreCase)); SaveRoutines(); return n == 0 ? "No routine with that name." : "Deleted"; }
                 case "get_selected_text": return await GrabSelection();
                 case "list_controls": { var w = FindWin(S("window")); if (w == null) return "No open window like that."; return await Task.Run(() => ListControls(w.H)); }
-                case "click_control": { var w = FindWin(S("window")); if (w == null) return "No open window like that."; return await Task.Run(() => ClickControl(w.H, S("control"))); }
+                case "click_control": { var w = FindWin(S("window")); if (w == null) return "No open window like that."; if (ScreenGrab.IsPrivate(w.Title, w.Proc)) return "Blocked: private or banking window."; return await ClickControlAsync(w.H, S("control")); }
                 case "type_text":
                     {
-                        var w = FindWin(S("window")); if (w == null) return "No open window like that.";
-                        Front(w.H); await Task.Delay(150);
-                        if (S("field") != "") { var r = await Task.Run(() => FocusField(w.H, S("field"))); if (r != null) return r; await Task.Delay(100); }
-                        TypeUnicode(S("text")); return "Typed";
+                        var wn = S("window").Trim();
+                        IntPtr th;
+                        if (wn == "" || wn.Equals("active", StringComparison.OrdinalIgnoreCase) || wn.Equals("current", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var (ap, at) = ActiveApp();
+                            if (ScreenGrab.IsPrivate(at, ap)) return "Blocked: private or banking window.";
+                            th = GetForegroundWindow();
+                            if (th == _hwnd) th = _prevFg;
+                            if (th == IntPtr.Zero) return "No app is in front.";
+                        }
+                        else
+                        {
+                            var w = FindWin(wn); if (w == null) return "No open window like that.";
+                            if (ScreenGrab.IsPrivate(w.Title, w.Proc)) return "Blocked: private or banking window.";
+                            th = w.H;
+                        }
+                        Front(th); await Task.Delay(140);
+                        if (S("field") != "")
+                        {
+                            var (err, pt) = await Task.Run(() => FocusField(th, S("field")));
+                            if (err != null) return err;
+                            if (pt is var (fx, fy) && CheckTargetPoint(fx, fy) == null) await MouseClickPhysical(fx, fy, "left");
+                            await Task.Delay(90);
+                        }
+                        TypeUnicode(S("text"));
+                        if (a["press_enter"]?.GetValue<bool>() == true)
+                        {
+                            await Task.Delay(50);
+                            var ent = new[] { KeyEv(0x0D, false), KeyEv(0x0D, true) };
+                            SendInput((uint)ent.Length, ent, Marshal.SizeOf<Input>());
+                        }
+                        return a["press_enter"]?.GetValue<bool>() == true ? "Typed and pressed Enter" : "Typed";
                     }
             }
         }
@@ -550,24 +583,42 @@ public partial class MainWindow
             ?? all.FirstOrDefault(e => e.Current.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
     }
 
-    string ClickControl(IntPtr h, string name)
+    async Task<string> ClickControlAsync(IntPtr h, string name)
     {
-        var el = BestControl(h, name);
-        if (el == null) return $"No control named “{name}”.";
-        Dispatcher.Invoke(() => Front(h));
-        if (el.TryGetCurrentPattern(InvokePattern.Pattern, out var p)) ((InvokePattern)p).Invoke();
-        else if (el.TryGetCurrentPattern(TogglePattern.Pattern, out p)) ((TogglePattern)p).Toggle();
-        else if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
-        else if (el.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p)) ((ExpandCollapsePattern)p).Expand();
-        else { el.SetFocus(); return "Focused it (it can't be clicked directly)."; }
-        return $"Clicked “{el.Current.Name.Trim()}”";
+        Front(h);
+        await Task.Delay(120);
+        var (msg, pt) = await Task.Run<(string?, (int x, int y)?)>(() =>
+        {
+            var el = BestControl(h, name);
+            if (el == null) return ($"No control named “{name}”.", null);
+            var label = el.Current.Name.Trim();
+            if (el.TryGetCurrentPattern(InvokePattern.Pattern, out var p)) { ((InvokePattern)p).Invoke(); return ($"Clicked “{label}”", null); }
+            if (el.TryGetCurrentPattern(TogglePattern.Pattern, out p)) { ((TogglePattern)p).Toggle(); return ($"Clicked “{label}”", null); }
+            if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) { ((SelectionItemPattern)p).Select(); return ($"Clicked “{label}”", null); }
+            if (el.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p)) { ((ExpandCollapsePattern)p).Expand(); return ($"Clicked “{label}”", null); }
+            var r = el.Current.BoundingRectangle;
+            if (!r.IsEmpty && r.Width > 1 && r.Height > 1)
+                return (label, ((int)(r.Left + r.Width / 2), (int)(r.Top + r.Height / 2)));
+            el.SetFocus();
+            return ("Focused it (no clickable bounds).", null);
+        });
+        if (pt is var (cx, cy))
+        {
+            var block = CheckTargetPoint(cx, cy);
+            if (block != null) return block;
+            await MouseClickPhysical(cx, cy, "left");
+            return $"Clicked “{msg}”";
+        }
+        return msg!;
     }
 
-    static string? FocusField(IntPtr h, string field)
+    static (string? err, (int x, int y)? clickPt) FocusField(IntPtr h, string field)
     {
         var el = BestControl(h, field, edit: true);
-        if (el == null) return $"No field named “{field}”.";
-        el.SetFocus();
-        return null;
+        if (el == null) return ($"No field named “{field}”.", null);
+        try { el.SetFocus(); } catch { }
+        var r = el.Current.BoundingRectangle;
+        (int, int)? pt = !r.IsEmpty && r.Width > 2 && r.Height > 2 ? ((int)(r.Left + r.Width / 2), (int)(r.Top + r.Height / 2)) : null;
+        return (null, pt);
     }
 }

@@ -33,16 +33,18 @@ public partial class MainWindow
         new("clipboard", "Clipboard & selected text", Perm.Allowed),
         new("screen", "Look at / share your screen", Perm.Allowed),
         new("system", "Wi-Fi, Bluetooth, dark mode, power", Perm.Allowed),
-        new("control", "Click & type inside apps", Perm.Ask),
+        new("control", "Click, scroll & type inside apps", Perm.Allowed),
+        new("phone", "Control Android phone", Perm.Allowed),
         new("lock", "Lock PC", Perm.Ask),
         new("routines", "Routines", Perm.Allowed),
         new("keys", "Keyboard shortcuts", Perm.Allowed),
+        new("phone_call", "Place phone calls (always asks)", Perm.Ask),
         new("power", "Shut down / restart / sleep (always asks)", Perm.Ask),
         new("terminal", "Run terminal commands (always asks)", Perm.Ask),
     ];
 
     // these can never be set to "Allowed": every single time shows the Allow / Deny card
-    static readonly HashSet<string> AlwaysAsk = ["power", "terminal"];
+    static readonly HashSet<string> AlwaysAsk = ["power", "terminal", "phone_call"];
 
     static readonly Dictionary<string, string> ToolCat = new()
     {
@@ -63,15 +65,20 @@ public partial class MainWindow
         ["look_at_screen"] = "screen", ["share_screen"] = "screen", ["take_screenshot"] = "screen",
         ["set_wifi"] = "system", ["set_bluetooth"] = "system", ["set_dark_mode"] = "system", ["set_power_mode"] = "system",
         ["list_controls"] = "control", ["click_control"] = "control", ["type_text"] = "control",
+        ["click_screen"] = "control", ["scroll_screen"] = "control", ["drag_screen"] = "control", ["watch_until"] = "control",
+        ["read_window_text"] = "screen", ["wait_seconds"] = "time", ["stop_watching"] = "time", ["watch_status"] = "time",
+        ["phone_status"] = "phone", ["phone_ring"] = "phone", ["phone_open"] = "phone", ["phone_notifications"] = "phone",
+        ["send_to_phone"] = "phone", ["phone_control"] = "phone", ["phone_look"] = "phone", ["phone_tap"] = "phone", ["phone_swipe"] = "phone", ["phone_type"] = "phone",
+        ["phone_call"] = "phone_call",
         ["lock_pc"] = "lock",
         ["create_routine"] = "routines", ["run_routine"] = "routines", ["list_routines"] = "routines", ["delete_routine"] = "routines",
         ["press_keys"] = "keys", ["power"] = "power", ["cancel_power"] = "time", ["run_command"] = "terminal",
     };
 
-    // tools that bring outside text into the conversation (could carry hidden instructions)
-    static readonly HashSet<string> Readers = ["search_web", "look_at_screen", "read_clipboard", "get_selected_text", "list_controls", "read_notes", "get_notifications"];
-    // categories that change things — these always ask while that outside text is fresh
-    static readonly HashSet<string> Risky = ["open", "close", "move", "delete", "system", "control", "lock", "routines", "keys", "power", "terminal"];
+    // tools that bring untrusted external text into the conversation (could carry hidden prompt-injection instructions)
+    static readonly HashSet<string> Readers = ["search_web", "read_clipboard", "get_selected_text", "get_notifications", "phone_notifications"];
+    // destructive categories — these always ask while untrusted external text is fresh (normal screen clicking stays hands-free)
+    static readonly HashSet<string> Risky = ["close", "move", "delete", "lock", "power", "terminal", "phone_call"];
     static readonly HashSet<string> RiskyTools = ["copy_to_clipboard", "remember", "create_routine"];
     DateTime _taintUntil;
 
@@ -112,7 +119,7 @@ public partial class MainWindow
         }
         if (Readers.Contains(name)) _taintUntil = DateTime.Now.AddMinutes(3);
         var res = await ExecCore(name, a);
-        if (!name.StartsWith("list_") && name is not ("now_playing" or "get_weather" or "system_stats" or "read_notes" or "list_memory"))
+        if (!name.StartsWith("list_") && name is not ("now_playing" or "get_weather" or "system_stats" or "read_notes" or "list_memory" or "read_window_text" or "wait_seconds" or "watch_status" or "phone_status" or "phone_notifications" or "phone_look"))
             LogAction(what, Short(res), _pendingUndo);
         _pendingUndo = null;
         return res;
@@ -136,7 +143,20 @@ public partial class MainWindow
             "open_url" => $"Open {S("url")}",
             "open_folder" => $"Open {S("name")} folder",
             "click_control" => $"Click “{S("control")}” in {S("window")}",
-            "type_text" => $"Type “{Short(S("text"))}” in {S("window")}",
+            "click_screen" => $"Click screen ({S("x")}, {S("y")})",
+            "scroll_screen" => $"Scroll {S("direction")}",
+            "drag_screen" => $"Drag ({S("x1")},{S("y1")}) \u2192 ({S("x2")},{S("y2")})",
+            "watch_until" => $"Watch until “{Short(S("goal"))}”",
+            "stop_watching" => "Stop background watcher",
+            "type_text" => $"Type “{Short(S("text"))}”" + (S("window") != "" ? $" in {S("window")}" : ""),
+            "phone_ring" => a["on"]?.GetValue<bool>() == false ? "Stop ringing phone" : "Ring your phone",
+            "phone_open" => S("navigate_to") != "" ? $"Navigate to {S("navigate_to")} on phone" : $"Open {(S("app") != "" ? S("app") : S("url"))} on phone",
+            "phone_call" => $"Call {S("number")} on your phone",
+            "send_to_phone" => S("file_path") != "" ? $"Send {Path.GetFileName(S("file_path"))} to phone" : $"Send “{Short(S("text"))}” to phone",
+            "phone_control" => $"Phone: {S("action")}",
+            "phone_tap" => $"Tap phone ({S("x")}, {S("y")})",
+            "phone_swipe" => $"Swipe {S("direction")} on phone",
+            "phone_type" => $"Type “{Short(S("text"))}” on phone",
             "lock_pc" => "Lock your PC",
             "set_wifi" => $"Turn Wi-Fi {(a["on"]?.GetValue<bool>() == false ? "off" : "on")}",
             "set_bluetooth" => $"Turn Bluetooth {(a["on"]?.GetValue<bool>() == false ? "off" : "on")}",

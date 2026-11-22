@@ -26,7 +26,10 @@ public partial class MainWindow
         "Vary your wording instead of repeating the same phrases. Reply in the language the user uses (English, Hindi, Kannada or a mix, just like they do). " +
         "Match their mood: upbeat when they're cheerful, calm and gentle when they're stressed or frustrated. If you know their name, use it now and then, not every time. " +
         $"Now: {DateTime.Now:dddd, d MMMM yyyy, h:mm tt}. User's city: {WxCity.Text}. " +
-        "Use the provided tools to control the PC (media, volume, brightness, timer, focus, todos, notes, apps, folders, clipboard, colour picker, wifi, bluetooth, lock). " +
+        "Use the provided tools to control both the PC and the user's Android phone. " +
+        "To operate any app or website on the PC: bring it forward or open it, use list_controls + click_control for named buttons, or call look_at_screen to get 0..1000 (x,y) coordinates and use click_screen, scroll_screen, drag_screen, type_text (with press_enter=true for search/send), press_keys, read_window_text, and wait_seconds. " +
+        "When the user wants to wait for a value/text/state to appear (or repeat an action like clicking Next/Refresh in a loop until an endpoint value or state triggers, and then click or alert), call watch_until (prefer contains_text or number_op + number_value when window text is readable, or visual_condition for charts/canvas); use stop_watching to cancel. " +
+        "To control the user's Android phone: use phone_status, phone_ring, phone_open (apps, URLs, or Google Maps navigate_to), phone_notifications, send_to_phone (files, links, clipboard), phone_control, or phone_look + phone_tap / phone_swipe / phone_type; use phone_call only when asked to call someone. " +
         "For web questions (news, facts, prices, anything recent) ALWAYS call search_web and answer yourself; never open the browser unless the user explicitly says Chrome/browser. " +
         "After acting, confirm in a few casual words (like 'Done!' or 'Sure, 5 minutes on the clock.'). Keep answers short (1-3 sentences) unless asked for detail. " +
         "In typed chat, light markdown is fine when it helps (**bold**, short - lists, `code`, ``` code blocks, small | tables |); no HTML. " +
@@ -94,6 +97,8 @@ public partial class MainWindow
             T("end_voice", "Voice only: end the voice conversation when the user says bye, that's all, stop listening, or is done."),
             .. MoreTools(),
             .. PowerTools(),
+            .. AgentTools(),
+            .. PhoneTools(),
         ];
     }
 
@@ -224,7 +229,17 @@ public partial class MainWindow
             }
         }
         catch (Exception ex) { return "Error: " + ex.Message; }
-        return await ExecMore(name, a) ?? await ExecPowerSafe(name, a) ?? "Unknown action";
+        return await ExecMore(name, a) ?? await ExecPowerSafe(name, a) ?? await ExecAgentSafe(name, a) ?? await ExecPhoneSafe(name, a) ?? "Unknown action";
+    }
+
+    async Task<string?> ExecAgentSafe(string name, JsonObject a)
+    {
+        try { return await ExecAgent(name, a); } catch (Exception ex) { return "Error: " + ex.Message; }
+    }
+
+    async Task<string?> ExecPhoneSafe(string name, JsonObject a)
+    {
+        try { return await ExecPhone(name, a); } catch (Exception ex) { return "Error: " + ex.Message; }
     }
 
     async Task<string?> ExecPowerSafe(string name, JsonObject a)
@@ -288,6 +303,7 @@ public partial class MainWindow
             return await Gate("power", new() { ["action"] = m.Groups[1].Value.Replace(" ", ""), ["in_minutes"] = mins }, fromRoutine: true, origin: _localGate ? "phone" : "");
         }
         if (Regex.IsMatch(q, @"^(cancel|stop|abort) (the )?(shut ?down|restart|reboot|sleep|power)$")) return CancelPower();
+        if (Regex.IsMatch(q, @"^(cancel|stop|abort) (the )?(watch|watching|watcher|loop)$")) return StopWatching();
         // Do Not Disturb + notification modes
         if ((m = Regex.Match(q, @"^(turn on |start |enable )?(dnd|do not disturb|don'?t disturb)( on)?( for (\d+(\.\d+)?) ?(m|min|mins|minutes?|h|hr|hours?))?$")).Success)
         {
@@ -687,6 +703,8 @@ public partial class MainWindow
 
     void InitAi()
     {
+        if (_ai.TextModel is "" or "gemini-3.8-flash" or "gemini-3.7-flash") { _ai.TextModel = "gemini-3-flash-preview"; _ai.Save(); }
+        if (_ai.LiveModel == "") { _ai.LiveModel = "gemini-3.8-live"; _ai.Save(); }
         RegisterAiHotkey();
         InitVoiceUi();
         RestoreChatPop();

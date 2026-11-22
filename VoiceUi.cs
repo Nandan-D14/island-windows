@@ -67,7 +67,7 @@ public partial class MainWindow
 
     static bool Silent(string name) =>
         name.StartsWith("list_") || name.StartsWith("get_") || name.StartsWith("read_") ||
-        name is "now_playing" or "system_stats" or "daily_brief" or "dnd_status" or "find_files" or "pause_listening" or "end_voice" or "share_screen";
+        name is "now_playing" or "system_stats" or "daily_brief" or "dnd_status" or "find_files" or "pause_listening" or "end_voice" or "share_screen" or "wait_seconds" or "watch_status" or "phone_status" or "phone_notifications";
 
     static string Arg(JsonObject a, string k) { try { return a[k]?.ToString() ?? ""; } catch { return ""; } }
     static string Title(string s) => CultureInfo.CurrentCulture.TextInfo.ToTitleCase(s.Trim());
@@ -79,6 +79,18 @@ public partial class MainWindow
         {
             "search_web" => "Searching\u2026",
             "look_at_screen" => "Looking at your screen\u2026",
+            "phone_look" => "Looking at your phone\u2026",
+            "click_screen" or "click_control" => "Clicking\u2026",
+            "scroll_screen" => "Scrolling\u2026",
+            "drag_screen" => "Dragging\u2026",
+            "watch_until" => "Starting watcher\u2026",
+            "stop_watching" => "Stopping watcher\u2026",
+            "type_text" => "Typing\u2026",
+            "phone_ring" => "Ringing your phone\u2026",
+            "phone_open" => "Opening on your phone\u2026",
+            "phone_call" => "Calling on your phone\u2026",
+            "send_to_phone" => "Sending to your phone\u2026",
+            "phone_tap" or "phone_swipe" or "phone_type" or "phone_control" => "Controlling your phone\u2026",
             "get_weather" => "Checking the weather\u2026",
             "open_app" => $"Opening {Title(Arg(a, "name"))}\u2026",
             "open_url" or "open_search_in_browser" => "Opening the browser\u2026",
@@ -109,7 +121,18 @@ public partial class MainWindow
         string Short(string fallback) => r.Length is > 0 and <= 26 && r != "ok" ? "\u2713 " + r.TrimEnd('.') : fallback;
         return name switch
         {
-            "search_web" or "look_at_screen" or "get_weather" => null, // Gemini says the answer
+            "search_web" or "look_at_screen" or "phone_look" or "get_weather" => null, // Gemini says the answer
+            "click_screen" or "click_control" => "\u2713 Clicked",
+            "scroll_screen" => "\u2713 Scrolled",
+            "drag_screen" => "\u2713 Dragged",
+            "watch_until" => "\u2713 Watching screen",
+            "stop_watching" => "\u2713 Stopped watching",
+            "type_text" => "\u2713 Typed",
+            "phone_ring" => Short("\u2713 Ringing phone"),
+            "phone_open" => Short("\u2713 Opened on phone"),
+            "phone_call" => Short("\u2713 Calling"),
+            "send_to_phone" => Short("\u2713 Sent to phone"),
+            "phone_control" or "phone_tap" or "phone_swipe" or "phone_type" => Short("\u2713 Done on phone"),
             "play_pause" => "\u2713 Play / pause",
             "next_track" => "\u2713 Next track",
             "previous_track" => "\u2713 Previous track",

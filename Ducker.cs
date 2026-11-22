@@ -35,18 +35,33 @@ static class Ducker
 
     public static void Restore()
     {
-        if (_saved.Count == 0) return;
+        bool had = _saved.Count > 0;
         try
         {
-            using var dev = new MMDeviceEnumerator().GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-            var sessions = dev.AudioSessionManager.Sessions;
-            for (int i = 0; i < sessions.Count; i++)
-                if (_saved.TryGetValue(sessions[i].GetProcessID, out var v)) sessions[i].SimpleAudioVolume.Volume = v;
+            var en = new MMDeviceEnumerator();
+            // every active speaker / headset, not just the current default (it can change while Gemini talks, e.g. Bluetooth connects)
+            foreach (var dev in en.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+            {
+                using (dev)
+                {
+                    var sessions = dev.AudioSessionManager.Sessions;
+                    for (int i = 0; i < sessions.Count; i++)
+                    {
+                        var s = sessions[i];
+                        if (_saved.TryGetValue(s.GetProcessID, out var v)) s.SimpleAudioVolume.Volume = v;
+                        // an app that started playing while ducked (new browser tab, new process) inherits the 12% Windows remembers for it
+                        else if (had && s.GetProcessID != 0 && !s.IsSystemSessionSafe() && Math.Abs(s.SimpleAudioVolume.Volume - DuckLevel) < 0.005f) s.SimpleAudioVolume.Volume = 1f;
+                    }
+                }
+            }
         }
         catch { }
         _saved.Clear();
         Persist();
     }
+
+    const float DuckLevel = 0.12f;
+    static bool IsSystemSessionSafe(this AudioSessionControl s) { try { return s.IsSystemSoundsSession; } catch { return false; } }
 
     // at startup: a previous run left apps turned down -> bring them back
     public static void RecoverAfterCrash()
@@ -62,10 +77,15 @@ static class Ducker
             }
             Restore();
             // anything still sitting at exactly the duck level (process restarted with a new id) goes back to full
-            using var dev = new MMDeviceEnumerator().GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-            var sessions = dev.AudioSessionManager.Sessions;
-            for (int i = 0; i < sessions.Count; i++)
-                if (sessions[i].GetProcessID != 0 && Math.Abs(sessions[i].SimpleAudioVolume.Volume - 0.12f) < 0.005f) sessions[i].SimpleAudioVolume.Volume = 1f;
+            foreach (var dev in new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+            {
+                using (dev)
+                {
+                    var sessions = dev.AudioSessionManager.Sessions;
+                    for (int i = 0; i < sessions.Count; i++)
+                        if (sessions[i].GetProcessID != 0 && Math.Abs(sessions[i].SimpleAudioVolume.Volume - DuckLevel) < 0.005f) sessions[i].SimpleAudioVolume.Volume = 1f;
+                }
+            }
         }
         catch { }
         try { File.Delete(File_); } catch { }

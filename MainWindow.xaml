@@ -756,22 +756,43 @@
 
           <!-- Phone remote -->
           <Grid x:Name="PagePhone" Visibility="Collapsed">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Border x:Name="PhoneQrBox" Width="150" Height="150" CornerRadius="14" Background="White" Padding="8" VerticalAlignment="Center">
-              <Grid>
-                <Image x:Name="PhoneQr" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
-                <TextBlock x:Name="PhoneQrOff" FontFamily="{StaticResource Icons}" Text="&#xE8EA;" FontSize="40" Foreground="#BBBBBB" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-              </Grid>
-            </Border>
-            <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
-              <Grid>
-                <TextBlock Text="Phone remote" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                <ToggleButton x:Name="PhoneOnBtn" Style="{StaticResource Switch}" Click="OnPhoneToggle"/>
-              </Grid>
-              <TextBlock x:Name="PhoneInfo" Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,6,0,6"/>
-              <TextBlock x:Name="PhoneAddr" FontSize="11" Foreground="#C8FFFFFF" TextWrapping="Wrap"/>
-              <Button x:Name="PhoneUnpairBtn" Style="{StaticResource Link}" Content="New QR (unpairs phones)" HorizontalAlignment="Left" Margin="-4,6,0,0" Click="OnPhoneUnpair"/>
-            </StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <StackPanel Margin="0,0,6,0">
+                <Grid Margin="0,0,0,10">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <Border x:Name="PhoneQrBox" Width="126" Height="126" CornerRadius="14" Background="White" Padding="7" VerticalAlignment="Center">
+                    <Grid>
+                      <Image x:Name="PhoneQr" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                      <TextBlock x:Name="PhoneQrOff" FontFamily="{StaticResource Icons}" Text="&#xE8EA;" FontSize="36" Foreground="#BBBBBB" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Grid>
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                    <Grid>
+                      <TextBlock Text="Phone remote (QR)" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                      <ToggleButton x:Name="PhoneOnBtn" Style="{StaticResource Switch}" Click="OnPhoneToggle"/>
+                    </Grid>
+                    <TextBlock x:Name="PhoneInfo" Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,4,0,4"/>
+                    <TextBlock x:Name="PhoneAddr" FontSize="11" Foreground="#C8FFFFFF" TextWrapping="Wrap"/>
+                    <Button x:Name="PhoneUnpairBtn" Style="{StaticResource Link}" Content="New QR (unpairs phones)" HorizontalAlignment="Left" Margin="-4,4,0,0" Click="OnPhoneUnpair"/>
+                  </StackPanel>
+                </Grid>
+                <Border Style="{StaticResource Card}" Padding="10,8">
+                  <StackPanel>
+                    <Grid Margin="0,0,0,4">
+                      <TextBlock Text="Android direct control (Wireless debugging)" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                      <Button x:Name="AdbDisconnectBtn" Style="{StaticResource Link}" Content="Disconnect" HorizontalAlignment="Right" Click="OnAdbDisconnect"/>
+                    </Grid>
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <TextBox x:Name="AdbAddrBox" Style="{StaticResource Input}" Tag="IP:Port (e.g. 192.168.1.5:41235)" PreviewMouseDown="OnInputMouseDown"/>
+                      <TextBox x:Name="AdbCodeBox" Grid.Column="1" Style="{StaticResource Input}" Margin="6,0,0,0" Tag="Pair port + code (1st time)" PreviewMouseDown="OnInputMouseDown"/>
+                      <Button x:Name="AdbConnectBtn" Grid.Column="2" Style="{StaticResource Chip}" Content="Connect" Margin="6,0,0,0" Click="OnAdbConnect"/>
+                    </Grid>
+                    <TextBlock x:Name="AdbStatus" Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
           </Grid>
 
           <!-- Island settings -->

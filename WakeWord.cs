@@ -11,6 +11,7 @@ public partial class MainWindow
 {
     SpeechRecognitionEngine? _wake;
     bool _wakeRunning;
+    DateTime _wakeFiredAt;
 
     static readonly string[] WakePhrases = ["hey gemini"];
     static readonly System.Text.RegularExpressions.Regex WakeRx =
@@ -45,7 +46,19 @@ public partial class MainWindow
             _wake.LoadGrammar(new Grammar(new GrammarBuilder(phrases) { Culture = info.Culture }) { Name = "cmd" });
             // "garbage" model: ordinary speech matches dictation instead of being forced onto a command
             _wake.LoadGrammar(new DictationGrammar { Name = "garbage" });
+            // decide quickly once you stop talking (defaults wait ~0.5-1 s of silence)
+            try { _wake.EndSilenceTimeout = TimeSpan.FromMilliseconds(250); _wake.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(400); } catch { }
             try { StartBoostedMic(); } catch (Exception ex) { WakeLog("boost failed: " + ex.Message); _wake.SetInputToDefaultAudioDevice(); }
+            // fastest path: react to "hey gemini" while you're still saying it, instead of after the sentence ends
+            _wake.SpeechHypothesized += (_, e) =>
+            {
+                if (_live != null || e.Result.Grammar?.Name != "cmd" || e.Result.Confidence < 0.6) return;
+                var raw = System.Text.RegularExpressions.Regex.Replace(e.Result.Text.ToLowerInvariant(), @"[^a-z' ]", "").Trim();
+                if (!WakeRx.IsMatch(raw) || (DateTime.Now - _wakeFiredAt).TotalSeconds < 3) return;
+                _wakeFiredAt = DateTime.Now;
+                WakeLog($"early \"{raw}\" {e.Result.Confidence:0.00}");
+                Dispatcher.InvokeAsync(async () => { if (_live == null && _ai.Key != "" && _ai.LiveModel != "") await ToggleVoice(); });
+            };
             _wake.SpeechRecognized += (_, e) =>
             {
                 var raw = System.Text.RegularExpressions.Regex.Replace(e.Result.Text.ToLowerInvariant(), @"[^a-z' ]", "").Trim();
@@ -55,6 +68,8 @@ public partial class MainWindow
                 // "Gemini" is a rare word for this engine: accept it from the command grammar OR from dictation,
                 // including its usual mishearings ("germany", "jiminy"...)
                 bool wake = WakeRx.IsMatch(raw) && e.Result.Confidence >= (isCmd ? 0.5 : 0.2);
+                if (wake && (DateTime.Now - _wakeFiredAt).TotalSeconds < 3) return; // already started from the early hypothesis
+                if (wake) _wakeFiredAt = DateTime.Now;
                 var said = wake ? "hey gemini" : raw;
                 if (!wake && !isCmd) return; // was just normal talk
                 // Gemini's own voice from the speaker can say "wait", "stop"... – while it talks, only obey commands that name it
@@ -157,7 +172,8 @@ public partial class MainWindow
     // endless blocking stream the recognizer reads from
     sealed class MicPipe : Stream
     {
-        readonly BlockingCollection<byte[]> _q = new(50);
+        // small queue: if the recognizer falls behind (busy PC), old audio is dropped so it never lags seconds behind you
+        readonly BlockingCollection<byte[]> _q = new(8);
         byte[] _cur = []; int _pos;
         public void Write(byte[] b) { if (!_q.TryAdd(b)) { _q.TryTake(out _); _q.TryAdd(b); } }
         public override int Read(byte[] buffer, int offset, int count)

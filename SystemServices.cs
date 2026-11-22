@@ -213,14 +213,20 @@ static class Toasts
         }
         catch { _listener = null; }
         if (_listener == null) { WatchWindows(onToast); return; }
+        // poll on a background (MTA) thread: the notification objects are created and freed there, instead of piling up on
+        // the UI thread for the finalizer to release (an access violation in WinRT.IObjectReference.Finalize crashed Island)
+        _ = Task.Run(() => Poll(onToast, slow));
+    }
 
+    static async Task Poll(Action<ToastItem> onToast, Func<bool> slow)
+    {
         var seen = new HashSet<uint>();
         bool first = true;
         while (true)
         {
             try
             {
-                var list = await _listener.GetNotificationsAsync(Windows.UI.Notifications.NotificationKinds.Toast);
+                var list = await _listener!.GetNotificationsAsync(Windows.UI.Notifications.NotificationKinds.Toast);
                 foreach (var n in list.OrderBy(n => n.CreationTime))
                 {
                     if (!seen.Add(n.Id)) continue;
@@ -234,7 +240,7 @@ static class Toasts
                 first = false;
             }
             catch { }
-            await Task.Delay(slow() ? 4000 : 1500);
+            await Task.Delay(slow() ? 4000 : 1500).ConfigureAwait(false);
         }
     }
 
