@@ -250,20 +250,65 @@ public partial class MainWindow
              : new("Gemini (voice)", Hs.Warn, $"{_ai.LiveModel} unavailable \u00B7 voice will use {model}");
     }
 
-    // ================= Welcome (first run) =================
+    // ================= Welcome & Terms Consent (first run) =================
+    const string CurrentTermsVersion = "1.0";
     bool _onboarding;
 
     void MaybeWelcome()
     {
-        if (_ai.Onboarded) return;
-        if (_ai.KeyEnc != "") { _ai.Onboarded = true; _ai.Save(); return; } // existing users skip it
+        var needsConsent = !string.Equals(_ai.TermsAcceptedVersion, CurrentTermsVersion, StringComparison.Ordinal);
+        if (_ai.Onboarded && !needsConsent) return;
+        if (_ai.KeyEnc != "" && !needsConsent) { _ai.Onboarded = true; _ai.Save(); return; }
         _ = Task.Delay(1500).ContinueWith(_ => Dispatcher.Invoke(() =>
         {
             _onboarding = true; _hover = true;
+            if (WelcomeTermsCheck != null)
+            {
+                WelcomeTermsCheck.IsChecked = !needsConsent;
+                WelcomeNext0Btn.IsEnabled = !needsConsent;
+            }
             WelcomeStep(0);
             ShowPage(PageWelcome);
             Refresh();
         }));
+    }
+
+    void OnWelcomeTermsToggle(object s, RoutedEventArgs e)
+    {
+        if (WelcomeNext0Btn != null && WelcomeTermsCheck != null)
+            WelcomeNext0Btn.IsEnabled = WelcomeTermsCheck.IsChecked == true;
+    }
+
+    void OnWelcomeAcceptAndNext(object s, RoutedEventArgs e)
+    {
+        if (WelcomeTermsCheck?.IsChecked != true) return;
+        _ai.TermsAcceptedVersion = CurrentTermsVersion;
+        _ai.TermsAcceptedAtUtc = DateTime.UtcNow;
+        _ai.Save();
+        // Existing users who already have a key finish immediately after accepting terms
+        if (_ai.Onboarded || _ai.KeyEnc != "")
+        {
+            OnWelcomeDone(s, e);
+            return;
+        }
+        WelcomeStep(1);
+    }
+
+    void OnOpenTerms(object s, RoutedEventArgs e) => OpenLegalDoc("TERMS.md");
+    void OnOpenPrivacy(object s, RoutedEventArgs e) => OpenLegalDoc("PRIVACY.md");
+
+    static void OpenLegalDoc(string fileName)
+    {
+        try
+        {
+            var baseDir = AppContext.BaseDirectory;
+            var local = Path.Combine(baseDir, fileName);
+            if (File.Exists(local)) { Shell(local); return; }
+            var repoRoot = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", fileName));
+            if (File.Exists(repoRoot)) { Shell(repoRoot); return; }
+            Shell($"https://github.com/Nandan-D14/island-windows/blob/main/{fileName}");
+        }
+        catch { }
     }
 
     void WelcomeStep(int i)

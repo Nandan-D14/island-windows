@@ -202,13 +202,19 @@ public partial class MainWindow
     }
 
     // ================= Updates (GitHub releases: downloads the new Island.exe, checks it, installs it, restarts) =================
+    // Default hosted latest.json URL (Cloudflare Pages, free static hosting)
+    const string DefaultUpdateSource = "https://island-desktop.pages.dev/latest.json";
+
     static Version AppVersion => Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 0, 0);
-    string _updateUrl = "", _updateAsset = "";
+    string _updateUrl = "", _updateAsset = "", _updateSha256 = "";
     Version? _updateVersion;
 
     void OnRepoSave(object s, RoutedEventArgs e)
     {
-        var v = RepoBox.Text.Trim().Replace("https://github.com/", "").Trim('/');
+        var raw = RepoBox.Text.Trim();
+        var v = raw.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase) && !raw.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+            ? raw.Replace("https://github.com/", "", StringComparison.OrdinalIgnoreCase).Trim('/')
+            : raw;
         if (v == _ai.UpdateRepo) return;
         _ai.UpdateRepo = v; _ai.Save();
     }
@@ -228,10 +234,12 @@ public partial class MainWindow
 
     async Task CheckUpdate(bool manual)
     {
-        var repo = _ai.UpdateRepo;
-        if (!System.Text.RegularExpressions.Regex.IsMatch(repo, @"^[\w.-]+/[\w.-]+$"))
+        var src = string.IsNullOrWhiteSpace(_ai.UpdateRepo) ? DefaultUpdateSource : _ai.UpdateRepo.Trim();
+        bool isUrl = src.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+        bool isRepo = !isUrl && System.Text.RegularExpressions.Regex.IsMatch(src, @"^[\w.-]+/[\w.-]+$");
+        if (!isUrl && !isRepo)
         {
-            if (manual) UpdateText.Text = "Enter the GitHub repo first, e.g. yourname/island";
+            if (manual) UpdateText.Text = "Enter manifest URL (https://.../latest.json) or owner/repo";
             return;
         }
         if (!manual && _ai.LastUpdateCheck == DateTime.Today.ToString("yyyy-MM-dd")) return; // once a day
@@ -240,25 +248,48 @@ public partial class MainWindow
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("Island-update-check");
-            var j = JsonNode.Parse(await http.GetStringAsync($"https://api.github.com/repos/{repo}/releases/latest"));
-            var tag = j?["tag_name"]?.GetValue<string>() ?? "";
-            var url = j?["html_url"]?.GetValue<string>() ?? "";
-            _ai.LastUpdateCheck = DateTime.Today.ToString("yyyy-MM-dd"); _ai.Save();
-            if (Version.TryParse(tag.TrimStart('v', 'V'), out var latest) && latest > AppVersion && url.StartsWith("https://github.com/"))
+            http.DefaultRequestHeaders.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
+
+            if (isUrl)
             {
-                _updateUrl = url; _updateVersion = latest;
-                // prefer Island.exe, else a .zip that contains it; only files from this repo's own release
-                var assets = j?["assets"]?.AsArray().Select(a => a?["browser_download_url"]?.GetValue<string>() ?? "")
-                    .Where(u => u.StartsWith($"https://github.com/{repo}/releases/download/", StringComparison.OrdinalIgnoreCase)).ToList() ?? [];
-                _updateAsset = assets.FirstOrDefault(u => u.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                            ?? assets.FirstOrDefault(u => u.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) ?? "";
-                UpdateText.Text = $"Version {latest} is available";
-                UpdateBtn.Content = _updateAsset != "" ? "Install update" : "Download";
-                ShowNotification("Island update", $"Version {latest} is available", "Controls \u203A Island \u203A " + UpdateBtn.Content, "\uE896");
+                var bust = (src.Contains('?') ? "&" : "?") + "t=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var j = JsonNode.Parse(await http.GetStringAsync(src + bust));
+                var verStr = (j?["version"]?.GetValue<string>() ?? "").TrimStart('v', 'V');
+                var assetUrl = (j?["url"]?.GetValue<string>() ?? "").Trim();
+                var sha = (j?["sha256"]?.GetValue<string>() ?? "").Trim().ToLowerInvariant();
+                _ai.LastUpdateCheck = DateTime.Today.ToString("yyyy-MM-dd"); _ai.Save();
+
+                if (Version.TryParse(verStr, out var latest) && latest > AppVersion && assetUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    _updateUrl = assetUrl; _updateAsset = assetUrl; _updateVersion = latest; _updateSha256 = sha;
+                    UpdateText.Text = $"Version {latest} is available";
+                    UpdateBtn.Content = "Install update";
+                    ShowNotification("Island update", $"Version {latest} is available", "Controls \u203A Island \u203A Install update", "\uE896");
+                }
+                else UpdateText.Text = "You're on the latest version";
             }
-            else UpdateText.Text = "You're on the latest version";
+            else
+            {
+                var j = JsonNode.Parse(await http.GetStringAsync($"https://api.github.com/repos/{src}/releases/latest"));
+                var tag = j?["tag_name"]?.GetValue<string>() ?? "";
+                var url = j?["html_url"]?.GetValue<string>() ?? "";
+                _ai.LastUpdateCheck = DateTime.Today.ToString("yyyy-MM-dd"); _ai.Save();
+                if (Version.TryParse(tag.TrimStart('v', 'V'), out var latest) && latest > AppVersion && url.StartsWith("https://github.com/"))
+                {
+                    _updateUrl = url; _updateVersion = latest; _updateSha256 = "";
+                    // prefer Island.exe, else a .zip that contains it; only files from this repo's own release
+                    var assets = j?["assets"]?.AsArray().Select(a => a?["browser_download_url"]?.GetValue<string>() ?? "")
+                        .Where(u => u.StartsWith($"https://github.com/{src}/releases/download/", StringComparison.OrdinalIgnoreCase)).ToList() ?? [];
+                    _updateAsset = assets.FirstOrDefault(u => u.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                                ?? assets.FirstOrDefault(u => u.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) ?? "";
+                    UpdateText.Text = $"Version {latest} is available";
+                    UpdateBtn.Content = _updateAsset != "" ? "Install update" : "Download";
+                    ShowNotification("Island update", $"Version {latest} is available", "Controls \u203A Island \u203A " + UpdateBtn.Content, "\uE896");
+                }
+                else UpdateText.Text = "You're on the latest version";
+            }
         }
-        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { UpdateText.Text = "No releases found for that repo"; }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { UpdateText.Text = isUrl ? "Manifest not found (404)" : "No releases found for that repo"; }
         catch { UpdateText.Text = manual ? "Couldn't check (offline?)" : ""; }
     }
 
@@ -288,6 +319,12 @@ public partial class MainWindow
                     int pct = total > 0 ? (int)(got * 100 / total) : -1;
                     if (pct != lastPct) { lastPct = pct; UpdateText.Text = pct >= 0 ? $"Downloading… {pct}%" : $"Downloading… {got / 1048576} MB"; }
                 }
+            }
+            if (_updateSha256 != "")
+            {
+                await using var hf = System.IO.File.OpenRead(file);
+                var hash = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(hf)).ToLowerInvariant();
+                if (hash != _updateSha256) throw new Exception("download checksum mismatch");
             }
             var exe = file;
             if (file.EndsWith(".zip"))

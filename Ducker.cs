@@ -20,13 +20,17 @@ static class Ducker
             uint me = (uint)Environment.ProcessId;
             for (int i = 0; i < sessions.Count; i++)
             {
-                var s = sessions[i];
-                uint pid = s.GetProcessID;
-                if (pid == 0 || pid == me || s.IsSystemSoundsSession || _saved.ContainsKey(pid)) continue;
-                float v = s.SimpleAudioVolume.Volume;
-                if (v <= to) continue;
-                _saved[pid] = v;
-                s.SimpleAudioVolume.Volume = to;
+                try
+                {
+                    var s = sessions[i];
+                    uint pid = s.GetProcessID;
+                    if (pid == 0 || pid == me || s.IsSystemSessionSafe()) continue;
+                    float v = s.SimpleAudioVolume.Volume;
+                    if (v <= to) continue;
+                    if (!_saved.ContainsKey(pid)) _saved[pid] = v;
+                    s.SimpleAudioVolume.Volume = to;
+                }
+                catch { }
             }
             Persist();
         }
@@ -42,17 +46,25 @@ static class Ducker
             // every active speaker / headset, not just the current default (it can change while Gemini talks, e.g. Bluetooth connects)
             foreach (var dev in en.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
             {
-                using (dev)
+                try
                 {
-                    var sessions = dev.AudioSessionManager.Sessions;
-                    for (int i = 0; i < sessions.Count; i++)
+                    using (dev)
                     {
-                        var s = sessions[i];
-                        if (_saved.TryGetValue(s.GetProcessID, out var v)) s.SimpleAudioVolume.Volume = v;
-                        // an app that started playing while ducked (new browser tab, new process) inherits the 12% Windows remembers for it
-                        else if (had && s.GetProcessID != 0 && !s.IsSystemSessionSafe() && Math.Abs(s.SimpleAudioVolume.Volume - DuckLevel) < 0.005f) s.SimpleAudioVolume.Volume = 1f;
+                        var sessions = dev.AudioSessionManager.Sessions;
+                        for (int i = 0; i < sessions.Count; i++)
+                        {
+                            try
+                            {
+                                var s = sessions[i];
+                                if (_saved.TryGetValue(s.GetProcessID, out var v)) s.SimpleAudioVolume.Volume = v;
+                                // an app that started playing while ducked (new browser tab, new process) inherits the 12% Windows remembers for it
+                                else if (had && s.GetProcessID != 0 && !s.IsSystemSessionSafe() && Math.Abs(s.SimpleAudioVolume.Volume - DuckLevel) < 0.005f) s.SimpleAudioVolume.Volume = 1f;
+                            }
+                            catch { }
+                        }
                     }
                 }
+                catch { }
             }
         }
         catch { }
@@ -63,28 +75,42 @@ static class Ducker
     const float DuckLevel = 0.12f;
     static bool IsSystemSessionSafe(this AudioSessionControl s) { try { return s.IsSystemSoundsSession; } catch { return false; } }
 
-    // at startup: a previous run left apps turned down -> bring them back
+    // at startup: a previous run or upgrade left apps turned down -> bring them back
     public static void RecoverAfterCrash()
     {
         try
         {
-            if (!File.Exists(File_)) return;
-            foreach (var line in File.ReadAllLines(File_))
+            if (File.Exists(File_))
             {
-                var p = line.Split(' ');
-                if (p.Length == 2 && uint.TryParse(p[0], out var pid) && float.TryParse(p[1], System.Globalization.CultureInfo.InvariantCulture, out var v))
-                    _saved[pid] = v;
+                foreach (var line in File.ReadAllLines(File_))
+                {
+                    var p = line.Split(' ');
+                    if (p.Length == 2 && uint.TryParse(p[0], out var pid) && float.TryParse(p[1], System.Globalization.CultureInfo.InvariantCulture, out var v))
+                        _saved[pid] = v;
+                }
+                Restore();
             }
-            Restore();
-            // anything still sitting at exactly the duck level (process restarted with a new id) goes back to full
+            // anything still sitting at exactly the duck level (process restarted with a new id, or reopened after upgrade) goes back to full
             foreach (var dev in new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
             {
-                using (dev)
+                try
                 {
-                    var sessions = dev.AudioSessionManager.Sessions;
-                    for (int i = 0; i < sessions.Count; i++)
-                        if (sessions[i].GetProcessID != 0 && Math.Abs(sessions[i].SimpleAudioVolume.Volume - DuckLevel) < 0.005f) sessions[i].SimpleAudioVolume.Volume = 1f;
+                    using (dev)
+                    {
+                        var sessions = dev.AudioSessionManager.Sessions;
+                        for (int i = 0; i < sessions.Count; i++)
+                        {
+                            try
+                            {
+                                var s = sessions[i];
+                                if (s.GetProcessID != 0 && !s.IsSystemSessionSafe() && Math.Abs(s.SimpleAudioVolume.Volume - DuckLevel) < 0.005f)
+                                    s.SimpleAudioVolume.Volume = 1f;
+                            }
+                            catch { }
+                        }
+                    }
                 }
+                catch { }
             }
         }
         catch { }

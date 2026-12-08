@@ -729,9 +729,40 @@
                   <Button Style="{StaticResource Link}" Content="Reset" HorizontalAlignment="Right" Click="OnPermReset"/>
                 </Grid>
                 <Border Style="{StaticResource Card}"><StackPanel x:Name="PermList"/></Border>
+                <Grid Margin="4,6,0,4">
+                  <TextBlock Style="{StaticResource Label}" Text="PERSONALIZATION (LOCAL ONLY)" VerticalAlignment="Center"/>
+                  <Button Style="{StaticResource Link}" Content="Clear" HorizontalAlignment="Right" Click="OnProfileClear"/>
+                </Grid>
+                <Border Style="{StaticResource Card}">
+                  <StackPanel>
+                    <Grid Margin="0,2,0,6">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="6"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                      <TextBox x:Name="ProfNameBox" Style="{StaticResource Input}" Tag="Your name" PreviewMouseDown="OnInputMouseDown" KeyDown="OnProfileKeyDown" LostFocus="OnProfileLostFocus"/>
+                      <TextBox x:Name="ProfRoleBox" Grid.Column="2" Style="{StaticResource Input}" Tag="Role (e.g. Developer, Student)" PreviewMouseDown="OnInputMouseDown" KeyDown="OnProfileKeyDown" LostFocus="OnProfileLostFocus"/>
+                    </Grid>
+                    <Grid Style="{StaticResource Row}" Margin="0,0,0,6">
+                      <TextBlock Text="Tone" FontSize="12" VerticalAlignment="Center"/>
+                      <Border Style="{StaticResource SegTrack}">
+                        <StackPanel x:Name="ProfToneRow" Orientation="Horizontal">
+                          <Button Style="{StaticResource Seg}" Content="Friendly" CommandParameter="Friendly" Click="OnProfileTonePick"/>
+                          <Button Style="{StaticResource Seg}" Content="Concise" CommandParameter="Concise" Click="OnProfileTonePick"/>
+                          <Button Style="{StaticResource Seg}" Content="Pro" CommandParameter="Professional" Click="OnProfileTonePick"/>
+                          <Button Style="{StaticResource Seg}" Content="Playful" CommandParameter="Playful" Click="OnProfileTonePick"/>
+                        </StackPanel>
+                      </Border>
+                    </Grid>
+                    <TextBox x:Name="ProfLangBox" Style="{StaticResource Input}" Margin="0,0,0,6" Tag="Preferred language(s), e.g. English, Kannada" PreviewMouseDown="OnInputMouseDown" KeyDown="OnProfileKeyDown" LostFocus="OnProfileLostFocus"/>
+                    <TextBox x:Name="ProfInstrBox" Style="{StaticResource Input}" Margin="0,0,0,4" Tag="Custom instructions (e.g. short C# examples, no emojis)" PreviewMouseDown="OnInputMouseDown" LostFocus="OnProfileLostFocus"/>
+                  </StackPanel>
+                </Border>
                 <Grid Margin="4,0,0,4">
                   <TextBlock Style="{StaticResource Label}" Text="MEMORY" VerticalAlignment="Center"/>
                   <Button Style="{StaticResource Link}" Content="Forget everything" HorizontalAlignment="Right" Click="OnForgetAll"/>
+                </Grid>
+                <Grid Margin="4,0,0,6">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <TextBox x:Name="MemAddBox" Style="{StaticResource Input}" Tag="Add a local memory (e.g. I use Spotify &amp; VS Code)" PreviewMouseDown="OnInputMouseDown" KeyDown="OnAddMemoryKey"/>
+                  <Button Grid.Column="1" Style="{StaticResource Chip}" Content="Add" Margin="6,0,0,0" Click="OnAddMemoryClick"/>
                 </Grid>
                 <TextBlock x:Name="MemHint" Style="{StaticResource Label}" Margin="4,0,0,4"/>
                 <StackPanel x:Name="MemList" Margin="4,0,0,0"/>
@@ -854,6 +885,17 @@
                     </Grid>
                     <Border Style="{StaticResource Hair}"/>
                     <Grid Style="{StaticResource Row}">
+                      <TextBlock Text="Reply style" FontSize="12" VerticalAlignment="Center"/>
+                      <Border Style="{StaticResource SegTrack}">
+                        <StackPanel x:Name="ReplyStyleRow" Orientation="Horizontal">
+                          <Button Style="{StaticResource Seg}" Content="Friendly" CommandParameter="Friendly" Click="OnReplyStyle"/>
+                          <Button Style="{StaticResource Seg}" Content="Detailed" CommandParameter="Detailed" Click="OnReplyStyle"/>
+                          <Button Style="{StaticResource Seg}" Content="Silent" CommandParameter="Silent" Click="OnReplyStyle"/>
+                        </StackPanel>
+                      </Border>
+                    </Grid>
+                    <Border Style="{StaticResource Hair}"/>
+                    <Grid Style="{StaticResource Row}">
                       <TextBlock Text="Sounds" FontSize="12" VerticalAlignment="Center"/>
                       <ToggleButton x:Name="ChimeBtn" Style="{StaticResource Switch}" Click="OnChimeToggle"/>
                     </Grid>
@@ -893,13 +935,41 @@
                 <Border Style="{StaticResource Card}">
                   <StackPanel>
                     <Grid Style="{StaticResource Row}">
+                      <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="License &amp; Device" FontSize="12" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="LicStatusText" Style="{StaticResource Label}" Text="Free (BYOK)"/>
+                      </StackPanel>
+                      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <TextBlock x:Name="LicDeviceIdText" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <Button Style="{StaticResource Link}" Content="Copy ID" Click="OnCopyDeviceId"/>
+                      </StackPanel>
+                    </Grid>
+                    <Grid Margin="0,4,0,4">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <TextBox x:Name="LicKeyBox" Style="{StaticResource Input}" Tag="Paste Island Pro license key" PreviewMouseDown="OnInputMouseDown"/>
+                      <Button x:Name="LicActivateBtn" Grid.Column="1" Style="{StaticResource Chip}" Content="Activate" Margin="6,0,0,0" Click="OnLicenseAction"/>
+                    </Grid>
+                    <TextBlock x:Name="LicMsgText" Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                    <Border Style="{StaticResource Hair}"/>
+                    <Grid Style="{StaticResource Row}">
+                      <TextBlock Text="Legal" FontSize="12" VerticalAlignment="Center"/>
+                      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Style="{StaticResource Link}" Content="Terms" Margin="0,0,10,0" Click="OnOpenTerms"/>
+                        <Button Style="{StaticResource Link}" Content="Privacy" Click="OnOpenPrivacy"/>
+                      </StackPanel>
+                    </Grid>
+                  </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                  <StackPanel>
+                    <Grid Style="{StaticResource Row}">
                       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock x:Name="VersionText" FontSize="12"/>
                         <TextBlock x:Name="UpdateText" Style="{StaticResource Label}" Margin="8,0,0,0" VerticalAlignment="Center"/>
                       </StackPanel>
                       <Button x:Name="UpdateBtn" Style="{StaticResource Link}" Content="Check for updates" HorizontalAlignment="Right" Click="OnCheckUpdate"/>
                     </Grid>
-                    <TextBox x:Name="RepoBox" Style="{StaticResource Input}" Margin="0,0,0,8" Tag="GitHub repo for updates, e.g. yourname/island" PreviewMouseDown="OnInputMouseDown" KeyDown="OnRepoKey" LostFocus="OnRepoSave"/>
+                    <TextBox x:Name="RepoBox" Style="{StaticResource Input}" Margin="0,0,0,8" Tag="Update URL (https://.../latest.json) or GitHub owner/repo" PreviewMouseDown="OnInputMouseDown" KeyDown="OnRepoKey" LostFocus="OnRepoSave"/>
                   </StackPanel>
                 </Border>
               </StackPanel>
@@ -993,9 +1063,16 @@
             <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <StackPanel x:Name="Welcome0" VerticalAlignment="Center">
               <TextBlock Text="Hi! This is your Island" FontSize="18" FontWeight="SemiBold"/>
-              <TextBlock Style="{StaticResource Label}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,12"
-                         Text="It lives at the top of your screen. Hover over it to open it. Music, timers, notifications, downloads and Gemini all show up here."/>
-              <Button Style="{StaticResource Chip}" Content="Next" Tag="1" HorizontalAlignment="Left" Margin="0" Click="OnWelcomeNext"/>
+              <TextBlock Style="{StaticResource Label}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,10"
+                         Text="It lives at the top of your screen. Hover over it to open it. All personal data (profile, memory, notes, API key) stays local on your PC."/>
+              <StackPanel Orientation="Horizontal" Margin="0,0,0,10" VerticalAlignment="Center">
+                <CheckBox x:Name="WelcomeTermsCheck" VerticalAlignment="Center" Margin="0,0,6,0" Checked="OnWelcomeTermsToggle" Unchecked="OnWelcomeTermsToggle"/>
+                <TextBlock FontSize="11" Foreground="#C8FFFFFF" VerticalAlignment="Center" Text="I agree to the "/>
+                <Button Style="{StaticResource Link}" Content="Terms" VerticalAlignment="Center" Margin="2,0,2,0" Click="OnOpenTerms"/>
+                <TextBlock FontSize="11" Foreground="#C8FFFFFF" VerticalAlignment="Center" Text="and"/>
+                <Button Style="{StaticResource Link}" Content="Privacy Policy" VerticalAlignment="Center" Margin="4,0,0,0" Click="OnOpenPrivacy"/>
+              </StackPanel>
+              <Button x:Name="WelcomeNext0Btn" Style="{StaticResource Chip}" Content="Accept &amp; Continue" IsEnabled="False" HorizontalAlignment="Left" Margin="0" Click="OnWelcomeAcceptAndNext"/>
             </StackPanel>
             <StackPanel x:Name="Welcome1" VerticalAlignment="Center" Visibility="Collapsed">
               <TextBlock Text="Connect Gemini (free)" FontSize="16" FontWeight="SemiBold"/>
@@ -1054,9 +1131,13 @@
                 <Button Style="{StaticResource Action}" Margin="0" Content="&#xE790;" Click="OnPickColor"/>
                 <TextBlock Text="Pick colour" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"/>
               </StackPanel>
-              <StackPanel Orientation="Horizontal">
+              <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                 <ToggleButton x:Name="FocusBtn" Style="{StaticResource Toggle}" Margin="0" Content="&#xE708;" Click="OnFocus"/>
                 <TextBlock x:Name="FocusText" Text="Focus 25 min" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal">
+                <Button Style="{StaticResource Action}" Margin="0" Content="&#xEE56;" Click="OnCanvasToggle"/>
+                <TextBlock Text="Screen canvas" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"/>
               </StackPanel>
             </StackPanel>
             <Border Grid.Column="1" Background="{StaticResource Tile}" CornerRadius="14" ClipToBounds="True">
@@ -1107,13 +1188,14 @@
                 <StackPanel x:Name="AiChat"/>
               </ScrollViewer>
               <Grid Grid.Row="1" Margin="0,6,0,0">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <TextBox x:Name="AiInput" Style="{StaticResource Input}" Tag="Ask anything…  (double-tap Alt to talk)"
                          PreviewMouseDown="OnInputMouseDown" KeyDown="OnAiKey"/>
-                <Button x:Name="ScreenBtn" Grid.Column="1" Style="{StaticResource Ctl}" FontSize="15" Content="&#xE7F4;" Click="OnScreenShare"/>
-                <Button x:Name="MicBtn" Grid.Column="2" Style="{StaticResource Ctl}" FontSize="16" Content="&#xE720;" Click="OnMic"/>
-                <Button Grid.Column="3" Style="{StaticResource Ctl}" FontSize="14" Content="&#xE8D7;" Click="OnAiSetupToggle"/>
-                <Button x:Name="PopBtn" Grid.Column="4" Style="{StaticResource Ctl}" FontSize="13" Content="&#xE8A7;" Click="OnChatPop"/>
+                <Button x:Name="CanvasBtn" Grid.Column="1" Style="{StaticResource Ctl}" FontSize="15" Content="&#xEE56;" ToolTip="Screen canvas (Ctrl+Shift+D)" Click="OnCanvasToggle"/>
+                <Button x:Name="ScreenBtn" Grid.Column="2" Style="{StaticResource Ctl}" FontSize="15" Content="&#xE7F4;" Click="OnScreenShare"/>
+                <Button x:Name="MicBtn" Grid.Column="3" Style="{StaticResource Ctl}" FontSize="16" Content="&#xE720;" Click="OnMic"/>
+                <Button Grid.Column="4" Style="{StaticResource Ctl}" FontSize="14" Content="&#xE8D7;" Click="OnAiSetupToggle"/>
+                <Button x:Name="PopBtn" Grid.Column="5" Style="{StaticResource Ctl}" FontSize="13" Content="&#xE8A7;" Click="OnChatPop"/>
               </Grid>
             </Grid>
             <!-- shown while the chat lives in its own window -->

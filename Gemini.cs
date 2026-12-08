@@ -32,11 +32,14 @@ class AiSettings
     public string LastUpdateCheck { get; set; } = "";
     public List<string> MutedApps { get; set; } = [];
     public bool Onboarded { get; set; }
+    public string TermsAcceptedVersion { get; set; } = "";
+    public DateTime? TermsAcceptedAtUtc { get; set; }
     public DateTime? DndUntil { get; set; }          // island Do Not Disturb (DateTime.MaxValue = until turned off)
     public string NotifMode { get; set; } = "Popups"; // Popups · Silent · Off
     public bool HoldWhenBusy { get; set; } = true;     // pop-ups wait while you type, watch full screen or are on a call
     public string VoiceView { get; set; } = "Small";  // Small (dot + caption) · Full (orb panel)
     public string Voice { get; set; } = "";           // Gemini's voice: "" = default, Aoede, Puck, Kore, Charon
+    public string ReplyStyle { get; set; } = "Friendly"; // Friendly (ultra-short) · Detailed (explanatory) · Silent (actions without replying)
     public bool Chimes { get; set; } = true;          // soft sound when voice starts / ends
     public string ChatPopRect { get; set; } = "";     // pop-out chat window: "x,y,w,h"
     public bool ChatPopPin { get; set; } = true;      // pop-out chat stays on top
@@ -119,21 +122,38 @@ static class Gemini
         }
     }
 
-    // ---------- model fallback: free keys have a separate daily quota per model, and new models get overloaded ----------
+    // ---------- model fallback: Gemini 4 Hydrogen has tight daily/monthly quota, so fall back smoothly to 3.x → Gemma 4 → 2.5 ----------
     static readonly string[] Fallbacks =
     [
+        "gemini-4-hydrogen",
+        "gemini-3-flash-preview", "gemini-3.6-flash", "gemini-3.5-flash",
+        "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
+        "gemma-4-26b-a4b-it", "gemma-4-31b-it",
+        "gemini-2.5-flash", "gemini-2.5-flash-lite"
+    ];
+    // high-quota 3.x/lite chain for background polling, web search grounding, and quick utility calls (preserves Gemini 4 quota)
+    static readonly string[] LightFallbacks =
+    [
         "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
-        "gemini-3.6-flash", "gemini-3.5-flash", "gemma-4-26b-a4b-it", "gemma-4-31b-it",
+        "gemini-3.6-flash", "gemini-3.5-flash",
+        "gemma-4-26b-a4b-it", "gemma-4-31b-it",
         "gemini-2.5-flash", "gemini-2.5-flash-lite"
     ];
     static readonly Dictionary<string, DateTime> Cooldown = [];
     public static string LastModel = "";
 
-    static async Task<string> Generate(string key, string model, JsonObject payload)
+    static List<string> ModelChain(string model, bool light)
     {
-        var chain = new[] { model }.Concat(Fallbacks).Where(m => m != "").Distinct()
+        var baseChain = light ? LightFallbacks : Fallbacks;
+        var primary = light && model.StartsWith("gemini-4", StringComparison.OrdinalIgnoreCase) ? "" : model;
+        var chain = new[] { primary }.Concat(baseChain).Where(m => m != "").Distinct()
             .Where(m => !Cooldown.TryGetValue(m, out var until) || until < DateTime.Now).ToList();
-        if (chain.Count == 0) chain = [Fallbacks[0]];
+        return chain.Count == 0 ? [baseChain[0]] : chain;
+    }
+
+    static async Task<string> Generate(string key, string model, JsonObject payload, bool light = false, bool minimal = false)
+    {
+        var chain = ModelChain(model, light);
         int lastCode = 0; string lastErr = "", lastBody = "";
         foreach (var m in chain)
         {
@@ -143,7 +163,7 @@ static class Gemini
                 {
                     using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(18));
                     var req = new HttpRequestMessage(HttpMethod.Post, $"{Base}/models/{m}:generateContent")
-                    { Content = new StringContent(ForModel(payload, m).ToJsonString(), Encoding.UTF8, "application/json") };
+                    { Content = new StringContent(ForModel(payload, m, minimal).ToJsonString(), Encoding.UTF8, "application/json") };
                     req.Headers.Add("x-goog-api-key", key);
                     var res = await Http.SendAsync(req, cts.Token);
                     var body = await res.Content.ReadAsStringAsync(cts.Token);
@@ -172,12 +192,14 @@ static class Gemini
         else if (n is JsonArray a) foreach (var x in a) StripSignatures(x);
     }
 
-    // less hidden "thinking" = answers start sooner (Gemini 3 uses a level, 2.5 a token budget)
-    static JsonObject ForModel(JsonObject payload, string model)
+    // less hidden "thinking" = answers start sooner & use fewer tokens (Gemini 4/3 use a level, 2.5 a token budget)
+    static JsonObject ForModel(JsonObject payload, string model, bool minimal = false)
     {
         var p = payload.DeepClone().AsObject();
-        JsonObject? thinking = model.StartsWith("gemini-3") && !model.Contains("lite") ? new() { ["thinkingLevel"] = "low" }
-                             : model.StartsWith("gemini-2.5-flash") && !model.Contains("lite") ? new() { ["thinkingBudget"] = 512 } : null;
+        var level = minimal ? "minimal" : "low";
+        JsonObject? thinking = model.StartsWith("gemini-4") ? new() { ["thinkingLevel"] = level }
+                             : model.StartsWith("gemini-3") && !model.Contains("lite") ? new() { ["thinkingLevel"] = level }
+                             : model.StartsWith("gemini-2.5-flash") && !model.Contains("lite") ? new() { ["thinkingBudget"] = minimal ? 0 : 512 } : null;
         if (thinking != null)
         {
             var gc = p["generationConfig"] as JsonObject ?? new JsonObject();
@@ -187,14 +209,21 @@ static class Gemini
         return p;
     }
 
-    // free keys get "retry in 46.6s" (per-minute limit) or a long delay (daily limit): skip the model exactly that long
+    // free/tight-quota keys get "retry in 46.6s" (per-minute limit) or daily/monthly exhaustion: cool down appropriately so we stay on 3.x fallbacks
     static TimeSpan RetryAfter(string body)
     {
         var m = System.Text.RegularExpressions.Regex.Match(body, @"retry in ([\d.]+)s|""retryDelay"":\s*""(\d+)s""");
-        double sec = m.Success && double.TryParse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value,
-            System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : 60;
-        return TimeSpan.FromSeconds(Math.Clamp(sec + 2, 10, 12 * 3600));
+        if (m.Success && double.TryParse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value,
+            System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var v))
+            return TimeSpan.FromSeconds(Math.Clamp(v + 2, 10, 12 * 3600));
+        if (body.Contains("PerDay", StringComparison.OrdinalIgnoreCase) || body.Contains("daily", StringComparison.OrdinalIgnoreCase)
+            || body.Contains("PerMonth", StringComparison.OrdinalIgnoreCase) || body.Contains("monthly", StringComparison.OrdinalIgnoreCase)
+            || body.Contains("limit: 0", StringComparison.OrdinalIgnoreCase))
+            return TimeSpan.FromHours(6);
+        return TimeSpan.FromSeconds(60);
     }
+
+    static string CapResult(string s) => s.Length <= 6000 ? s : s[..6000] + "\n…(truncated for token efficiency)";
 
     // same as Generate(), but streams: onText gets each piece of the answer as it's written
     static async Task<JsonObject> GenerateStream(string key, string model, JsonObject payload, Action<string> onText)
@@ -284,7 +313,7 @@ static class Gemini
             foreach (var c in calls)
             {
                 var name = c["name"]!.GetValue<string>();
-                var result = await exec(name, c["args"]?.AsObject() ?? []);
+                var result = CapResult(await exec(name, c["args"]?.AsObject() ?? []));
                 responses.Add(new JsonObject { ["functionResponse"] = new JsonObject { ["name"] = name, ["response"] = new JsonObject { ["result"] = result } } });
             }
             history.Add(new JsonObject { ["role"] = "user", ["parts"] = responses });
@@ -312,11 +341,11 @@ static class Gemini
         }
         static double Rank(string n) => Ver(n) * 10 - (n.Contains("preview") || n.Contains("exp") ? 1 : 0);
 
-        string[] preferredText = ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.5-flash", "gemma-4-26b-a4b-it", "gemma-4-31b-it", "gemini-2.5-flash"];
+        string[] preferredText = ["gemini-4-hydrogen", "gemini-3-flash-preview", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-26b-a4b-it", "gemma-4-31b-it", "gemini-2.5-flash"];
         var availText = models.Where(m => m.methods.Contains("generateContent")).Select(m => m.name).ToHashSet();
-        var text = preferredText.FirstOrDefault(availText.Contains) ?? "gemini-3-flash-preview";
+        var text = preferredText.FirstOrDefault(availText.Contains) ?? "gemini-4-hydrogen";
 
-        string[] preferredLive = ["gemini-3.8-live", "gemini-3.8-live-extended-thinking", "gemini-3.5-live-translate-preview", "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-latest"];
+        string[] preferredLive = ["gemini-4-live", "gemini-3.8-live", "gemini-3.8-live-extended-thinking", "gemini-4-live-translate", "gemini-3.5-live-translate-preview", "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-latest"];
         var availLive = models.Where(m => m.methods.Contains("bidiGenerateContent")).Select(m => m.name).ToHashSet();
         var live = preferredLive.FirstOrDefault(availLive.Contains) ?? "";
         return (text, live);
@@ -350,7 +379,7 @@ static class Gemini
             foreach (var c in calls)
             {
                 var name = c["name"]!.GetValue<string>();
-                var result = await exec(name, c["args"]?.AsObject() ?? []);
+                var result = CapResult(await exec(name, c["args"]?.AsObject() ?? []));
                 responses.Add(new JsonObject { ["functionResponse"] = new JsonObject { ["name"] = name, ["response"] = new JsonObject { ["result"] = result } } });
             }
             history.Add(new JsonObject { ["role"] = "user", ["parts"] = responses });
@@ -358,16 +387,18 @@ static class Gemini
         return "Done.";
     }
 
-    // Google Search grounding (can't be mixed with function tools in one request, so it's its own call)
+    // Google Search grounding (uses high-quota 3.x Flash so it never burns Gemini 4 Hydrogen quota)
     public static async Task<string> Search(string key, string model, string query)
     {
+        var searchModel = ModelChain(model, light: true)[0];
         var payload = new JsonObject
         {
             ["contents"] = new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = query }) }),
-            ["tools"] = new JsonArray(new JsonObject { ["google_search"] = new JsonObject() })
+            ["tools"] = new JsonArray(new JsonObject { ["google_search"] = new JsonObject() }),
+            ["generationConfig"] = new JsonObject { ["maxOutputTokens"] = 512 }
         };
-        var req = new HttpRequestMessage(HttpMethod.Post, $"{Base}/models/{model}:generateContent")
-        { Content = new StringContent(ForModel(payload, model).ToJsonString(), Encoding.UTF8, "application/json") };
+        var req = new HttpRequestMessage(HttpMethod.Post, $"{Base}/models/{searchModel}:generateContent")
+        { Content = new StringContent(ForModel(payload, searchModel, minimal: true).ToJsonString(), Encoding.UTF8, "application/json") };
         req.Headers.Add("x-goog-api-key", key);
         var res = await SendRetry(req);
         var body = await res.Content.ReadAsStringAsync();
@@ -410,8 +441,8 @@ static class Gemini
         return await res.Content.ReadAsStringAsync();
     }
 
-    // one-shot image question (text chat "look at my screen")
-    public static async Task<string> Vision(string key, string model, byte[] jpg, string question)
+    // one-shot image question (light=true uses 3.x Flash/Lite for background watch_until polling to preserve Gemini 4 quota)
+    public static async Task<string> Vision(string key, string model, byte[] jpg, string question, bool light = false)
     {
         var payload = new JsonObject
         {
@@ -421,23 +452,218 @@ static class Gemini
                 ["parts"] = new JsonArray(
                     new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = "image/jpeg", ["data"] = Convert.ToBase64String(jpg) } },
                     new JsonObject { ["text"] = "This is the user's screen (normalized coordinate grid: 0,0 is top-left and 1000,1000 is bottom-right). A red ring marks their mouse pointer: words like this/here/that refer to what is under or next to it. If the question asks where to click, type, or interact, include the exact (x, y) center coordinates in 0..1000 range for each relevant button/input. " + question + " Answer briefly." })
-            })
+            }),
+            ["generationConfig"] = new JsonObject { ["maxOutputTokens"] = light ? 160 : 512 }
         };
-        var body = await Generate(key, model, payload);
+        var body = await Generate(key, model, payload, light: light, minimal: light);
         var parts = JsonNode.Parse(body)?["candidates"]?[0]?["content"]?["parts"]?.AsArray() ?? [];
         return string.Concat(parts.Select(p => p?["text"]?.GetValue<string>() ?? "")).Trim();
     }
 
-    // one-shot text prompt (translate etc.)
-    public static async Task<string> Quick(string key, string model, string prompt)
+    // one-shot text prompt (translate etc.; light=true uses 3.x Flash/Lite to preserve Gemini 4 quota)
+    public static async Task<string> Quick(string key, string model, string prompt, bool light = false)
     {
         var payload = new JsonObject
         {
-            ["contents"] = new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = prompt }) })
+            ["contents"] = new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = prompt }) }),
+            ["generationConfig"] = new JsonObject { ["maxOutputTokens"] = 512 }
         };
-        var body = await Generate(key, model, payload);
+        var body = await Generate(key, model, payload, light: light, minimal: true);
         var parts = JsonNode.Parse(body)?["candidates"]?[0]?["content"]?["parts"]?.AsArray() ?? [];
         return string.Concat(parts.Select(p => p?["text"]?.GetValue<string>() ?? "")).Trim();
+    }
+
+    // ---------- Gemini Decision 1 (POST /v1beta/decisions — 0 output tokens, calibrated probabilities) ----------
+    const string DecisionModel = "gemini-decision-1";
+    static DateTime _decisionCooldownUntil;
+    public static bool DecisionAvailable => DateTime.Now >= _decisionCooldownUntil;
+
+    public static JsonArray DecisionImageInput(byte[] jpg, string? note = null)
+    {
+        var arr = new JsonArray
+        {
+            new JsonObject
+            {
+                ["type"] = "image",
+                ["data"] = Convert.ToBase64String(jpg),
+                ["mime_type"] = "image/jpeg"
+            }
+        };
+        if (!string.IsNullOrWhiteSpace(note))
+            arr.Add(new JsonObject { ["type"] = "text", ["text"] = note });
+        return arr;
+    }
+
+    static async Task<JsonObject?> CallDecision(string key, JsonNode input, JsonObject questions)
+    {
+        if (string.IsNullOrEmpty(key) || !DecisionAvailable) return null;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            var payload = new JsonObject
+            {
+                ["model"] = DecisionModel,
+                ["input"] = input.DeepClone(),
+                ["questions"] = questions
+            };
+            var req = new HttpRequestMessage(HttpMethod.Post, $"{Base}/decisions")
+            {
+                Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add("x-goog-api-key", key);
+            var res = await Http.SendAsync(req, cts.Token);
+            var body = await res.Content.ReadAsStringAsync(cts.Token);
+            if (res.IsSuccessStatusCode)
+                return JsonNode.Parse(body)?["answers"]?.AsObject();
+            int code = (int)res.StatusCode;
+            if (code == 429 && !body.Contains("prepayment", StringComparison.OrdinalIgnoreCase))
+                _decisionCooldownUntil = DateTime.Now + RetryAfter(body);
+            else if (code is 403 or 404 || body.Contains("prepayment", StringComparison.OrdinalIgnoreCase))
+                _decisionCooldownUntil = DateTime.Now.AddHours(6);
+            else
+                _decisionCooldownUntil = DateTime.Now.AddMinutes(3);
+        }
+        catch { _decisionCooldownUntil = DateTime.Now.AddMinutes(2); }
+        return null;
+    }
+
+    // calibrated yes/no ("noul") decision: returns (ok, P(yes), confidence)
+    public static async Task<(bool ok, double prob, double confidence)> DecideYesNo(string key, JsonNode input, string instructions)
+    {
+        var qs = new JsonObject
+        {
+            ["q"] = new JsonObject { ["type"] = "noul", ["instructions"] = instructions }
+        };
+        var ans = (await CallDecision(key, input, qs))?["q"]?.AsObject();
+        if (ans == null) return (false, 0, 0);
+        double prob = ans["noul"]?.GetValue<double>() ?? 0;
+        double conf = ans["confidence"]?.GetValue<double>() ?? 0;
+        return (true, prob, conf);
+    }
+
+    // calibrated single-select ("choice") decision: returns (ok, chosenKey, confidence)
+    public static async Task<(bool ok, string choice, double confidence)> DecideChoice(string key, JsonNode input, string instructions, Dictionary<string, string> criteria)
+    {
+        var crit = new JsonObject();
+        foreach (var (k, v) in criteria) crit[k] = v;
+        var qs = new JsonObject
+        {
+            ["q"] = new JsonObject { ["type"] = "choice", ["instructions"] = instructions, ["criteria"] = crit }
+        };
+        var ans = (await CallDecision(key, input, qs))?["q"]?.AsObject();
+        if (ans == null) return (false, "", 0);
+        string choice = ans["choice"]?.GetValue<string>() ?? "";
+        double conf = ans["confidence"]?.GetValue<double>() ?? 0;
+        return (choice != "", choice, conf);
+    }
+
+    // ---------- Antigravity Managed Agent (Interactions API v1beta: POST/GET /v1beta/interactions) ----------
+    public const string AntigravityAgent = "antigravity-preview-09-2026";
+
+    public sealed record InteractionResult(string Id, string Status, string? EnvironmentId, string OutputText, string? Error);
+
+    public static async Task<InteractionResult> CreateAgentInteraction(
+        string key,
+        JsonNode input,
+        string? agentModel = null,
+        string? environmentId = null,
+        string? previousInteractionId = null,
+        bool background = true,
+        CancellationToken ct = default)
+    {
+        var payload = new JsonObject
+        {
+            ["agent"] = AntigravityAgent,
+            ["input"] = input.DeepClone(),
+            ["environment"] = string.IsNullOrWhiteSpace(environmentId) ? "remote" : environmentId,
+            ["store"] = true,
+            ["background"] = background
+        };
+        if (!string.IsNullOrWhiteSpace(previousInteractionId))
+            payload["previous_interaction_id"] = previousInteractionId;
+        if (!string.IsNullOrWhiteSpace(agentModel))
+        {
+            payload["agent_config"] = new JsonObject
+            {
+                ["type"] = "antigravity",
+                ["model"] = agentModel
+            };
+        }
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"{Base}/interactions")
+        {
+            Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
+        };
+        req.Headers.Add("x-goog-api-key", key);
+        using var res = await Http.SendAsync(req, ct);
+        var body = await res.Content.ReadAsStringAsync(ct);
+        if (!res.IsSuccessStatusCode)
+            throw new Exception(ErrorOf(body));
+        return ParseInteraction(body);
+    }
+
+    public static async Task<InteractionResult> GetInteraction(string key, string id, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"{Base}/interactions/{Uri.EscapeDataString(id)}");
+        req.Headers.Add("x-goog-api-key", key);
+        using var res = await Http.SendAsync(req, ct);
+        var body = await res.Content.ReadAsStringAsync(ct);
+        if (!res.IsSuccessStatusCode)
+            throw new Exception(ErrorOf(body));
+        return ParseInteraction(body);
+    }
+
+    static InteractionResult ParseInteraction(string body)
+    {
+        var o = JsonNode.Parse(body)?.AsObject() ?? [];
+        var id = o["id"]?.GetValue<string>() ?? "";
+        var status = o["status"]?.GetValue<string>() ?? "unknown";
+        var envId = o["environment_id"]?.GetValue<string>();
+        var err = o["error"] is JsonObject eo ? (eo["message"]?.GetValue<string>() ?? eo.ToJsonString()) : o["error"]?.ToString();
+
+        // Extract text from trailing model_output steps (modern Interactions v2/v3 steps schema)
+        var sb = new StringBuilder();
+        if (o["steps"] is JsonArray steps)
+        {
+            var trailing = new List<string>();
+            for (int i = steps.Count - 1; i >= 0; i--)
+            {
+                if (steps[i] is not JsonObject st) continue;
+                var stType = st["type"]?.GetValue<string>() ?? "";
+                if (stType == "model_output")
+                {
+                    var piece = ExtractContentText(st["content"]);
+                    if (piece != "") trailing.Add(piece);
+                }
+                else if (trailing.Count > 0) break;
+            }
+            trailing.Reverse();
+            sb.Append(string.Join("\n\n", trailing));
+        }
+        // Fallback if output_text or outputs is present
+        if (sb.Length == 0 && o["output_text"]?.GetValue<string>() is string ot && ot != "")
+            sb.Append(ot);
+        if (sb.Length == 0 && o["outputs"] is JsonArray outs)
+        {
+            foreach (var item in outs)
+                if (item?["text"]?.GetValue<string>() is string t && t != "")
+                    sb.AppendLine(t);
+        }
+
+        return new InteractionResult(id, status, envId, sb.ToString().Trim(), err);
+    }
+
+    static string ExtractContentText(JsonNode? content)
+    {
+        if (content is JsonValue v && v.TryGetValue<string>(out var s)) return s;
+        if (content is not JsonArray arr) return "";
+        var sb = new StringBuilder();
+        foreach (var item in arr)
+        {
+            if (item is JsonObject co && co["type"]?.GetValue<string>() == "text" && co["text"]?.GetValue<string>() is string t)
+                sb.Append(t);
+        }
+        return sb.ToString().Trim();
     }
 
     public static string ErrorOf(string body)
@@ -452,7 +678,7 @@ sealed class LiveSession : IDisposable
     ClientWebSocket _ws = new();
     readonly SemaphoreSlim _send = new(1, 1);
     readonly CancellationTokenSource _cts = new();
-    WaveInEvent? _mic;
+    NAudio.CoreAudioApi.WasapiCapture? _mic;
     WaveOutEvent? _out;
     BufferedWaveProvider? _buf;
 
@@ -475,21 +701,30 @@ sealed class LiveSession : IDisposable
     // Keep sending clean 16 kHz silence while Gemini speaks so its server VAD stays primed for your very first word,
     // boost quiet laptop mics automatically, and keep 1 lead-in chunk so barge-in never clips your first syllable.
     static readonly string Silence100ms = Convert.ToBase64String(new byte[3200]);
-    static float _echoK = 0.65f;  // mic level per unit of playback level (learned, kept for the app's lifetime)
-    static float _noise = 0.008f; // background level when nobody talks
-    static float _micGain = 2.4f; // auto-gain for quiet laptop mic arrays (1x..4.8x)
+    float _echoK = 0.55f;         // mic level per unit of playback level (per-session so noisy sessions never poison later ones)
+    float _noise = 0.006f;        // background noise floor
+    float _micGain = 1.6f;        // smooth continuous AGC (1.0x..3.2x) — never snaps mid-word
     readonly Queue<(long at, float lvl)> _outHist = new();
     readonly Queue<byte[]> _bargeChunks = new();
     byte[]? _leadChunk;
     Meter? _meter;
 
+    // smooth gain + peak-safe soft limiter (no hard clipping, no sudden step drops on soft consonants)
     static string BoostBase64(ReadOnlySpan<byte> pcm, float g)
     {
-        if (g <= 1.05f) return Convert.ToBase64String(pcm);
+        if (g <= 1.02f) return Convert.ToBase64String(pcm);
+        // find peak so we never hard-clip loud syllables
+        int peak = 1;
+        for (int i = 0; i + 1 < pcm.Length; i += 2)
+        {
+            int a = Math.Abs((int)BitConverter.ToInt16(pcm.Slice(i, 2)));
+            if (a > peak) peak = a;
+        }
+        float safeG = Math.Min(g, 29000f / peak);
         var buf = new byte[pcm.Length];
         for (int i = 0; i + 1 < pcm.Length; i += 2)
         {
-            int v = (int)(BitConverter.ToInt16(pcm.Slice(i, 2)) * g);
+            int v = (int)(BitConverter.ToInt16(pcm.Slice(i, 2)) * safeG);
             short s = (short)Math.Clamp(v, short.MinValue, short.MaxValue);
             buf[i] = (byte)s; buf[i + 1] = (byte)(s >> 8);
         }
@@ -538,9 +773,9 @@ sealed class LiveSession : IDisposable
     // voice fallbacks if the main Live model is busy / out of quota
     static readonly string[] LiveFallbacks =
     [
-        "gemini-3.8-live", "gemini-3.8-live-extended-thinking",
-        "gemini-3.5-live-translate-preview", "gemini-3.1-flash-live-preview",
-        "gemini-2.5-flash-native-audio-latest"
+        "gemini-4-live", "gemini-3.8-live", "gemini-3.8-live-extended-thinking",
+        "gemini-4-live-translate", "gemini-3.5-live-translate-preview",
+        "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-latest"
     ];
     string _key = "", _system = "";
     public string Voice = "";   // prebuilt voice name, "" = model default
@@ -580,8 +815,53 @@ sealed class LiveSession : IDisposable
         });
         _out.Init(_meter); _out.Play();
 
-        _mic = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 100 };
-        _mic.DataAvailable += OnMic;
+        using var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+        NAudio.CoreAudioApi.MMDevice? micDev = null;
+        try { micDev = en.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Capture, NAudio.CoreAudioApi.Role.Multimedia); } catch { }
+        _mic = micDev != null ? new NAudio.CoreAudioApi.WasapiCapture(micDev) : new NAudio.CoreAudioApi.WasapiCapture();
+        var fmt = _mic.WaveFormat;
+        int srcRate = Math.Max(8000, fmt.SampleRate);
+        int ch = Math.Max(1, fmt.Channels);
+        bool isFloat = fmt.Encoding == WaveFormatEncoding.IeeeFloat || (fmt is WaveFormatExtensible ext && ext.SubFormat == new Guid("00000003-0000-0010-8000-00aa00389b71"));
+        int bytesPerSample = Math.Max(2, fmt.BitsPerSample / 8);
+        int frameBytes = bytesPerSample * ch;
+        double step = srcRate / 16000.0;
+        var accum = new List<byte>(4096); // batch WASAPI ~10-20ms callbacks into clean 100ms (3200-byte) 16kHz PCM chunks
+        _mic.DataAvailable += (_, e) =>
+        {
+            int frames = e.BytesRecorded / frameBytes;
+            if (frames <= 0) return;
+            int outSamples = Math.Max(1, (int)(frames / step));
+            for (int i = 0; i < outSamples; i++)
+            {
+                // anti-aliased box-filter average across source frames in this 16kHz bin
+                int f0 = (int)(i * step);
+                int f1 = Math.Min(frames, Math.Max(f0 + 1, (int)((i + 1) * step)));
+                float acc = 0;
+                for (int f = f0; f < f1; f++)
+                {
+                    int off = f * frameBytes;
+                    float s = 0;
+                    for (int c = 0; c < ch; c++)
+                    {
+                        int p = off + c * bytesPerSample;
+                        if (p + bytesPerSample > e.BytesRecorded) break;
+                        s += isFloat
+                            ? BitConverter.ToSingle(e.Buffer, p)
+                            : BitConverter.ToInt16(e.Buffer, p) / 32768f;
+                    }
+                    acc += s / ch;
+                }
+                short pcm = (short)Math.Clamp((int)(acc / (f1 - f0) * 32767f), short.MinValue, short.MaxValue);
+                accum.Add((byte)pcm); accum.Add((byte)(pcm >> 8));
+            }
+            while (accum.Count >= 3200)
+            {
+                var chunk = accum.GetRange(0, 3200).ToArray();
+                accum.RemoveRange(0, 3200);
+                OnMicChunk(chunk);
+            }
+        };
         _mic.StartRecording();
 
         _ = Task.Run(ReceiveLoop);
@@ -617,15 +897,15 @@ sealed class LiveSession : IDisposable
                     ["inputAudioTranscription"] = new JsonObject(),
                     ["outputAudioTranscription"] = new JsonObject(),
                     ["sessionResumption"] = _handle != null ? new JsonObject { ["handle"] = _handle } : new JsonObject(),
-                    // your speech interrupts Gemini; a short pause (or a breath) doesn't end your turn
+                    // responsive turn detection: hear soft speech clearly and finish turns promptly without hanging silent
                     ["realtimeInputConfig"] = new JsonObject
                     {
                         ["automaticActivityDetection"] = new JsonObject
                         {
                             ["startOfSpeechSensitivity"] = "START_SENSITIVITY_HIGH",
-                            ["endOfSpeechSensitivity"] = "END_SENSITIVITY_LOW",
-                            ["prefixPaddingMs"] = 300,
-                            ["silenceDurationMs"] = 750
+                            ["endOfSpeechSensitivity"] = "END_SENSITIVITY_HIGH",
+                            ["prefixPaddingMs"] = 200,
+                            ["silenceDurationMs"] = 500
                         },
                         ["activityHandling"] = "START_OF_ACTIVITY_INTERRUPTS"
                     },
@@ -673,11 +953,11 @@ sealed class LiveSession : IDisposable
         return false;
     }
 
-    void OnMic(object? s, WaveInEventArgs e)
+    void OnMicChunk(byte[] pcm)
     {
-        // RMS level for the orb animation + auto-gain
-        double sum = 0; int n = e.BytesRecorded / 2;
-        for (int i = 0; i < e.BytesRecorded; i += 2) { short v = BitConverter.ToInt16(e.Buffer, i); sum += v * v; }
+        // RMS level for the orb animation + smooth continuous AGC
+        double sum = 0; int n = pcm.Length / 2;
+        for (int i = 0; i < pcm.Length; i += 2) { short v = BitConverter.ToInt16(pcm, i); sum += v * v; }
         double rms = Math.Sqrt(sum / Math.Max(1, n));
         var level = (float)Math.Min(1, rms / 6000);
         Level?.Invoke(level);
@@ -692,20 +972,20 @@ sealed class LiveSession : IDisposable
         {
             float outPeak = RecentOutPeak();
             float echo = _echoK * outPeak;
-            float bar = Math.Max(_noise * 3.2f + 0.024f, echo * 2.0f + 0.032f);
+            float bar = Math.Max(_noise * 2.8f + 0.020f, echo * 1.75f + 0.025f);
             if (level <= bar)
             {
                 // only learn echo when sound looks like speaker bleed (not a brief word from you)
                 if (outPeak > 0.03f && level > _noise * 1.5f && level < echo * 1.6f + 0.04f)
                 {
-                    float r = Math.Clamp(level / outPeak, 0.08f, 1.8f);
-                    _echoK += (r - _echoK) * (r > _echoK ? 0.10f : 0.02f);
+                    float r = Math.Clamp(level / outPeak, 0.08f, 1.4f);
+                    _echoK += (r - _echoK) * (r > _echoK ? 0.08f : 0.02f);
                 }
                 _loud = Math.Max(0, _loud - 1);
                 if (_loud == 0)
                 {
                     _bargeChunks.Clear();
-                    _leadChunk = e.Buffer.AsSpan(0, e.BytesRecorded).ToArray();
+                    _leadChunk = pcm;
                     if (_meter != null) _meter.Gain = 1;
                 }
                 // keep Gemini's server VAD fed with clean silence so your next turn starts instantaneously
@@ -714,10 +994,10 @@ sealed class LiveSession : IDisposable
             }
             if (_loud == 0 && _leadChunk != null) { _bargeChunks.Enqueue(_leadChunk); _leadChunk = null; }
             _loud++;
-            _bargeChunks.Enqueue(e.Buffer.AsSpan(0, e.BytesRecorded).ToArray());
+            _bargeChunks.Enqueue(pcm);
             while (_bargeChunks.Count > 4) _bargeChunks.Dequeue();
             if (_meter != null) _meter.Gain = 0.25f; // first sign of you: Gemini gets quieter right away
-            if (_loud < 3)                           // ~300 ms clearly louder than the speaker = real barge-in
+            if (_loud < 2)                           // ~200 ms clearly louder than the speaker = real barge-in
             {
                 _ = Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audio"] = new JsonObject { ["data"] = Silence100ms, ["mimeType"] = "audio/pcm;rate=16000" } } });
                 return;
@@ -737,9 +1017,10 @@ sealed class LiveSession : IDisposable
         _loud = 0;
         // room noise floor: falls fast, rises slowly (speech doesn't drag it up)
         _noise += (level - _noise) * (level < _noise ? 0.1f : 0.005f);
-        bool speech = rms > Math.Max(85, _noise * 6000 * 2.0);
-        if (speech) _micGain = (float)(_micGain * 0.85 + Math.Clamp(2800 / rms, 1.0, 4.8) * 0.15);
-        var b64 = BoostBase64(e.Buffer.AsSpan(0, e.BytesRecorded), speech ? _micGain : 1f);
+        // smooth continuous AGC: gently tracks speech loudness without snapping gain down mid-word
+        bool speech = rms > Math.Max(65, _noise * 6000 * 1.8);
+        if (speech) _micGain = (float)(_micGain * 0.88 + Math.Clamp(2600 / rms, 1.0, 3.2) * 0.12);
+        var b64 = BoostBase64(pcm, _micGain);
         _ = Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audio"] = new JsonObject { ["data"] = b64, ["mimeType"] = "audio/pcm;rate=16000" } } });
     }
 
@@ -776,10 +1057,10 @@ sealed class LiveSession : IDisposable
                     if (msg["serverContent"] is JsonObject sc)
                 {
                     if (sc["interrupted"]?.GetValue<bool>() == true) { _buf?.ClearBuffer(); _drop = false; }
-                    if (sc["inputTranscription"]?["text"]?.GetValue<string>() is string ut) UserText?.Invoke(ut);
-                    if (!_drop && sc["outputTranscription"]?["text"]?.GetValue<string>() is string mt) ModelText?.Invoke(mt);
+                    if (!Paused && sc["inputTranscription"]?["text"]?.GetValue<string>() is string ut) UserText?.Invoke(ut);
+                    if (!Paused && !_drop && sc["outputTranscription"]?["text"]?.GetValue<string>() is string mt) ModelText?.Invoke(mt);
                     foreach (var p in sc["modelTurn"]?["parts"]?.AsArray() ?? [])
-                        if (!_drop && p?["inlineData"]?["data"]?.GetValue<string>() is string audio)
+                        if (!Paused && !_drop && p?["inlineData"]?["data"]?.GetValue<string>() is string audio)
                         {
                             var bytes = Convert.FromBase64String(audio);
                             _buf?.AddSamples(bytes, 0, bytes.Length);

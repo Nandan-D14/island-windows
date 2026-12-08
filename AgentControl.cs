@@ -203,6 +203,7 @@ public partial class MainWindow
             if (root == _hwnd) return "That point is on Island itself.";
             if (_pop != null && root == new WindowInteropHelper(_pop).Handle) return "That point is on Island's chat window.";
             if (_webWin != null && root == new WindowInteropHelper(_webWin).Handle) return "That point is on Island's web panel.";
+            if (_canvasBar != null && root == new WindowInteropHelper(_canvasBar).Handle) return "That point is on Island's canvas toolbar.";
         }
         return null;
     }
@@ -385,24 +386,53 @@ public partial class MainWindow
                 }
 
                 // 2) Visual AI check (charts, canvas, custom web buttons)
+                // Prefer Gemini Decision 1 (0 output tokens, calibrated yes/no probability); fall back to Vision if unavailable.
                 if (matchedDetail == null && visual != "" && _ai.Key != "" && _ai.AiEnabled)
                 {
                     try
                     {
                         var jpg = ScreenGrab.Jpeg(1280, 58);
-                        var prompt = "Check ONLY whether this condition is TRUE right now on the screen: \"" + visual + "\". " +
-                                     "Start your answer with exact word YES or NO. If YES and there is a button/element to click, include COORDS(x,y) in 0..1000.";
-                        var ans = await Gemini.Vision(_ai.Key, _ai.TextModel, jpg, prompt);
-                        _watchLast = Trim(ans.Replace('\n', ' '), 60);
-                        if (System.Text.RegularExpressions.Regex.IsMatch(ans.TrimStart(), @"^YES\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                        var (decOk, prob, conf) = await Gemini.DecideYesNo(
+                            _ai.Key,
+                            Gemini.DecisionImageInput(jpg),
+                            $"Is the following visual condition currently TRUE on this desktop screenshot: \"{visual}\"?");
+
+                        if (decOk)
                         {
-                            matchedDetail = Trim(ans.Replace('\n', ' '), 80);
-                            var cm = System.Text.RegularExpressions.Regex.Match(ans, @"COORDS\s*\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                            if (!cm.Success) cm = System.Text.RegularExpressions.Regex.Match(ans, @"\(\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\)");
-                            if (cm.Success &&
-                                double.TryParse(cm.Groups[1].Value, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var vx) &&
-                                double.TryParse(cm.Groups[2].Value, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var vy))
-                                spottedPt = (vx, vy);
+                            _watchLast = $"Decision 1: {prob:P0} (conf {conf:P0})";
+                            if (prob >= 0.78 && conf >= 0.55)
+                            {
+                                matchedDetail = $"{visual} ({prob:P0} match)";
+                                // Only spend a Vision call if then_tool=click_screen needs (x,y) coordinates
+                                if (thenTool == "click_screen" && (thenArgs["x"] == null || thenArgs["y"] == null))
+                                {
+                                    var locate = await Gemini.Vision(_ai.Key, _ai.TextModel, jpg,
+                                        $"Find the exact center of the element for \"{visual}\" and reply with COORDS(x,y) in 0..1000.", light: true);
+                                    var cm = System.Text.RegularExpressions.Regex.Match(locate, @"COORDS\s*\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                                    if (!cm.Success) cm = System.Text.RegularExpressions.Regex.Match(locate, @"\(\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\)");
+                                    if (cm.Success &&
+                                        double.TryParse(cm.Groups[1].Value, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var vx) &&
+                                        double.TryParse(cm.Groups[2].Value, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var vy))
+                                        spottedPt = (vx, vy);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            var prompt = "Check ONLY whether this condition is TRUE right now on the screen: \"" + visual + "\". " +
+                                         "Start your answer with exact word YES or NO. If YES and there is a button/element to click, include COORDS(x,y) in 0..1000.";
+                            var ans = await Gemini.Vision(_ai.Key, _ai.TextModel, jpg, prompt, light: true);
+                            _watchLast = Trim(ans.Replace('\n', ' '), 60);
+                            if (System.Text.RegularExpressions.Regex.IsMatch(ans.TrimStart(), @"^YES\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                            {
+                                matchedDetail = Trim(ans.Replace('\n', ' '), 80);
+                                var cm = System.Text.RegularExpressions.Regex.Match(ans, @"COORDS\s*\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                                if (!cm.Success) cm = System.Text.RegularExpressions.Regex.Match(ans, @"\(\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\)");
+                                if (cm.Success &&
+                                    double.TryParse(cm.Groups[1].Value, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var vx) &&
+                                    double.TryParse(cm.Groups[2].Value, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var vy))
+                                    spottedPt = (vx, vy);
+                            }
                         }
                     }
                     catch (Exception ex) { _watchLast = "vision error: " + Short(ex.Message); }

@@ -206,12 +206,36 @@ public partial class MainWindow
         if (_live != null) ShowToast("New voice from your next chat", Colors.White);
     }
 
+    void OnReplyStyle(object s, RoutedEventArgs e) => SetReplyStyle((string)((Button)s).CommandParameter, showToast: true);
+
+    void SetReplyStyle(string style, bool showToast = false)
+    {
+        style = style.Trim().ToLowerInvariant() switch
+        {
+            "detailed" or "explanative" or "explanatory" or "verbose" or "explain" => "Detailed",
+            "silent" or "quiet" or "mute" or "no_reply" or "noreply" => "Silent",
+            _ => "Friendly"
+        };
+        _ai.ReplyStyle = style; _ai.Save();
+        RenderVoiceSettings();
+        if (_live != null)
+            _ = _live.SendText("[System update] " + ReplyStylePrompt() + " Apply this immediately for all future turns.");
+        if (showToast)
+            ShowToast(style switch
+            {
+                "Detailed" => "Reply style · Detailed",
+                "Silent" => "Reply style · Silent (actions only)",
+                _ => "Reply style · Friendly (short)"
+            }, Colors.White);
+    }
+
     void OnChimeToggle(object s, RoutedEventArgs e) { _ai.Chimes = ChimeBtn.IsChecked == true; _ai.Save(); if (_ai.Chimes) Chime.Play(true); }
 
     void RenderVoiceSettings()
     {
         Seg(VViewSmallBtn, VoiceSmall); Seg(VViewFullBtn, !VoiceSmall);
         foreach (var b in VoicePickRow.Children.OfType<Button>()) Seg(b, (string)b.CommandParameter == _ai.Voice);
+        foreach (var b in ReplyStyleRow.Children.OfType<Button>()) Seg(b, (string)b.CommandParameter == _ai.ReplyStyle);
         ChimeBtn.IsChecked = _ai.Chimes;
     }
 }

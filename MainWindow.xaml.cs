@@ -60,7 +60,7 @@ public partial class MainWindow : Window
         _leaveTimer.Tick += (_, _) =>
         {
             _leaveTimer.Stop();
-            if (System.Windows.Input.Keyboard.FocusedElement is TextBox || _pickerOpen || _onboarding) return;
+            if (System.Windows.Input.Keyboard.FocusedElement is TextBox || _pickerOpen || (_onboarding && _page == PageWelcome)) return;
             if (WebKeepsIslandOpen()) { _leaveTimer.Start(); return; } // on / typing in a Claude · ChatGPT · Gemini page: check again shortly
             _hover = false; Refresh();
         };
@@ -79,8 +79,8 @@ public partial class MainWindow : Window
             LoadApps();
             StartAutoHide();
             Ducker.RecoverAfterCrash(); // a previous run closed while Gemini had other apps turned down
-            InitAi(); StartWake(); InitWakePower();
-            LoadShelf(); LoadNotes(); StartLive(); LoadSafety(); LoadAbilities(); InitRemote(); InitLooks(); RenderNotifs(); MaybeWelcome(); InitPower(); RenderDnd(); UpdateWinDnd();
+            InitAi(); StartWake(); InitWakePower(); InitCanvas();
+            LoadShelf(); LoadNotes(); StartLive(); LoadSafety(); LoadProfile(); InitLicense(); LoadAbilities(); InitRemote(); InitLooks(); RenderNotifs(); MaybeWelcome(); InitPower(); RenderDnd(); UpdateWinDnd();
             if (Environment.GetCommandLineArgs().Contains("--updated")) _ = Task.Delay(1200).ContinueWith(_ => Dispatcher.Invoke(() => ShowToast($"Updated to Island {AppVersion.ToString(3)}", Color.FromRgb(0x30, 0xD1, 0x58))));
             // tabs open on hover (short delay so sweeping across them doesn't flicker)
             foreach (var tab in new[] { TabMedia, TabGlance, TabTimer, TabShelf, TabApps, TabCtl, TabNotifs, TabAi })
@@ -382,6 +382,7 @@ public partial class MainWindow : Window
     void OnTab(object s, RoutedEventArgs e)
     {
         if (!IsLoaded) return;
+        if (_onboarding) _onboarding = false;
         _group = GroupOf(s);
         var arrows = _group != null ? Visibility.Visible : Visibility.Collapsed;
         PrevPage.Visibility = NextPage.Visibility = arrows;

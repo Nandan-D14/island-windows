@@ -192,9 +192,11 @@ public partial class MainWindow
     // The island never takes focus normally; allow it only while typing.
     // Windows blocks background windows from stealing focus, so briefly attach to the
     // foreground thread's input queue to be allowed to become the foreground window.
-    void OnInputMouseDown(object s, MouseButtonEventArgs e)
+    void OnInputMouseDown(object s, MouseButtonEventArgs e) => FocusInput((IInputElement)s);
+
+    void FocusInput(IInputElement el)
     {
-        if (InPop(s)) { Keyboard.Focus((IInputElement)s); return; } // the pop-out chat is a normal window
+        if (InPop(el)) { Keyboard.Focus(el); return; } // the pop-out chat is a normal window
         SetWindowLong(_hwnd, -20, GetWindowLong(_hwnd, -20) & ~0x08000000);
         var fg = GetForegroundWindow();
         if (fg != _hwnd) _prevFg = fg; // so "summarize this" can still reach the app you were in
@@ -204,7 +206,7 @@ public partial class MainWindow
         Activate();
         if (fg != _hwnd && fgThread != me) AttachThreadInput(fgThread, me, false);
         _typing = true;
-        Keyboard.Focus((IInputElement)s);
+        Keyboard.Focus(el);
     }
 
     bool _typing;

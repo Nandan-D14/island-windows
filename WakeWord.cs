@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Speech.AudioFormat;
 using System.Speech.Recognition;
+using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
 namespace Island;
@@ -30,8 +31,21 @@ public partial class MainWindow
     }
     static readonly string[] StopPhrases = ["stop", "stop gemini", "stop google", "gemini stop", "google stop", "stop it", "stop talking", "be quiet", "shut up", "that's enough", "wait"];
     static readonly string[] EndPhrases = ["bye gemini", "bye google", "goodbye", "bye", "thank you gemini", "thanks gemini", "close gemini", "exit"];
-    static readonly string[] PausePhrases = ["pause gemini", "pause google", "gemini pause", "google pause", "hold on gemini", "hold on google"];
-    static readonly string[] ResumePhrases = ["continue gemini", "continue google", "gemini continue", "google continue", "resume gemini", "resume google", "continue"];
+    static readonly string[] PausePhrases =
+    [
+        "pause gemini", "pause google", "gemini pause", "google pause",
+        "hold on gemini", "hold on google",
+        "don't listen", "do not listen", "stop listening",
+        "don't reply", "do not reply",
+        "gemini don't listen", "gemini don't reply", "gemini stop listening",
+        "quiet mode", "mute gemini"
+    ];
+    static readonly string[] ResumePhrases =
+    [
+        "continue gemini", "continue google", "gemini continue", "google continue",
+        "resume gemini", "gemini resume", "resume google", "google resume",
+        "listen gemini", "gemini listen"
+    ];
 
     void StartWake()
     {
@@ -82,9 +96,13 @@ public partial class MainWindow
                 {
                     if (_live != null)
                     {
-                        if (end) StopVoice();
+                        if (_live.Paused)
+                        {
+                            if (end && (said.Contains("gemini") || said.Contains("google"))) StopVoice();
+                            else if (resume || WakePhrases.Contains(said)) ResumeVoice();
+                        }
+                        else if (end) StopVoice();
                         else if (pause) PauseVoice();
-                        else if (_live.Paused) { if (resume || WakePhrases.Contains(said)) ResumeVoice(); }
                         else if (stop) { if (_live.Speaking) StopTalking(); else StopVoice(); }
                         return;
                     }
@@ -138,30 +156,89 @@ public partial class MainWindow
                   _ai.WakeWord ? System.Windows.Media.Colors.White : System.Windows.Media.Color.FromRgb(0xFF, 0x9F, 0x0A));
     }
 
-    // ---------- mic → auto-gain + noise gate → recognizer (hears you from across the room) ----------
-    WaveInEvent? _wakeMic;
+    // ---------- mic → auto-gain + noise gate → recognizer (WASAPI Multimedia role avoids Windows/Realtek Communications speaker ducking) ----------
+    WasapiCapture? _wakeMic;
     bool _wakeMicOn;
     double _gain = 2;
+
+    // pick Multimedia capture device, avoiding Bluetooth Hands-Free mics 24/7 (which force muffled low-volume HFP mode)
+    static MMDevice? PickWakeMicDevice()
+    {
+        try
+        {
+            using var en = new MMDeviceEnumerator();
+            static bool IsBt(string name) =>
+                name.Contains("Hands-Free", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("Headset", StringComparison.OrdinalIgnoreCase);
+
+            MMDevice? def = null;
+            try { def = en.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia); } catch { }
+            if (def != null && !IsBt(def.FriendlyName)) return def;
+
+            foreach (var dev in en.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
+            {
+                if (!IsBt(dev.FriendlyName)) { def?.Dispose(); return dev; }
+                dev.Dispose();
+            }
+            return def;
+        }
+        catch { return null; }
+    }
 
     void StartBoostedMic()
     {
         var pipe = new MicPipe();
-        _wakeMic = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 100 };
+        var dev = PickWakeMicDevice();
+        _wakeMic = dev != null ? new WasapiCapture(dev) : new WasapiCapture();
+        var fmt = _wakeMic.WaveFormat;
+        int srcRate = Math.Max(8000, fmt.SampleRate);
+        int ch = Math.Max(1, fmt.Channels);
+        bool isFloat = fmt.Encoding == WaveFormatEncoding.IeeeFloat || (fmt is WaveFormatExtensible ext && ext.SubFormat == new Guid("00000003-0000-0010-8000-00aa00389b71"));
+        int bytesPerSample = Math.Max(2, fmt.BitsPerSample / 8);
+        int frameBytes = bytesPerSample * ch;
+        double step = srcRate / 16000.0;
+
         _wakeMic.DataAvailable += (_, e) =>
         {
-            int n = e.BytesRecorded / 2;
+            int frames = e.BytesRecorded / frameBytes;
+            if (frames <= 0) return;
+            int outSamples = Math.Max(1, (int)(frames / step));
+            var mono = new float[outSamples];
             double sum = 0;
-            for (int i = 0; i < e.BytesRecorded; i += 2) { short v = BitConverter.ToInt16(e.Buffer, i); sum += v * v; }
-            double rms = Math.Sqrt(sum / Math.Max(1, n));
+            for (int i = 0; i < outSamples; i++)
+            {
+                int f0 = (int)(i * step);
+                int f1 = Math.Min(frames, Math.Max(f0 + 1, (int)((i + 1) * step)));
+                float acc = 0;
+                for (int f = f0; f < f1; f++)
+                {
+                    int off = f * frameBytes;
+                    float s = 0;
+                    for (int c = 0; c < ch; c++)
+                    {
+                        int p = off + c * bytesPerSample;
+                        if (p + bytesPerSample > e.BytesRecorded) break;
+                        s += isFloat
+                            ? BitConverter.ToSingle(e.Buffer, p)
+                            : BitConverter.ToInt16(e.Buffer, p) / 32768f;
+                    }
+                    acc += s / ch;
+                }
+                float sample = acc / (f1 - f0);
+                mono[i] = sample;
+                double pcm = sample * 32767.0;
+                sum += pcm * pcm;
+            }
+            double rms = Math.Sqrt(sum / outSamples);
             // speech-level chunks steer the gain toward a healthy loudness; near-silence isn't amplified (noise gate)
             if (rms > 120) _gain = _gain * 0.85 + Math.Clamp(3500 / rms, 1, 8) * 0.15;
             double g = rms > 120 ? _gain : 1;
-            var outBuf = new byte[e.BytesRecorded];
-            for (int i = 0; i < e.BytesRecorded; i += 2)
+            var outBuf = new byte[outSamples * 2];
+            for (int i = 0; i < outSamples; i++)
             {
-                int v = (int)(BitConverter.ToInt16(e.Buffer, i) * g);
-                v = Math.Clamp(v, short.MinValue, short.MaxValue);
-                outBuf[i] = (byte)v; outBuf[i + 1] = (byte)(v >> 8);
+                int v = Math.Clamp((int)(mono[i] * 32767.0 * g), short.MinValue, short.MaxValue);
+                outBuf[i * 2] = (byte)v; outBuf[i * 2 + 1] = (byte)(v >> 8);
             }
             pipe.Write(outBuf);
         };

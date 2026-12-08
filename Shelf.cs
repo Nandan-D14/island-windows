@@ -159,7 +159,7 @@ public partial class MainWindow
             try
             {
                 var res = await Gemini.Quick(_ai.Key, _ai.TextModel,
-                    "Translate the text below into English. If it is already English, translate it into Hindi. Reply with only the translation.\n\n" + text);
+                    "Translate the text below into English. If it is already English, translate it into Hindi. Reply with only the translation.\n\n" + text, light: true);
                 if (res == "") throw new Exception();
                 Clipboard.SetText(res); // listener adds it to the history
                 ShowToast("Translated \u00B7 copied", Color.FromRgb(0x5E, 0x9C, 0xFF));

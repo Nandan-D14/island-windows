@@ -53,8 +53,41 @@ public partial class MainWindow
             ShowNotification(app, title, body, glyph, urgent, n);
             NotifAppImg.Source = AppIcon(app);
         }
+        else if (pop && n.Held && !muted && !urgent && _ai.NotifMode == "Popups" && _ai.Key != "" && _ai.AiEnabled && Gemini.DecisionAvailable)
+        {
+            // Gemini Decision 1: let genuinely urgent alerts (OTP, emergency, meeting starting) break through Focus/DND
+            _ = CheckUrgentNotificationAsync(n);
+        }
         if (_view == View.Expanded && _page == PageNotifs) n.Read = true;
         RenderNotifs();
+    }
+
+    async Task CheckUrgentNotificationAsync(NotifItem n)
+    {
+        try
+        {
+            var text = $"App: {n.App}\nTitle: {n.Title}\nBody: {n.Body}";
+            var (ok, choice, conf) = await Gemini.DecideChoice(
+                _ai.Key,
+                System.Text.Json.Nodes.JsonValue.Create(text)!,
+                "Classify the urgency of this desktop notification while the user is in Focus or Do Not Disturb mode.",
+                new Dictionary<string, string>
+                {
+                    ["urgent"] = "Time-sensitive emergency, OTP or 2FA security code, calendar meeting starting right now, critical security/payment alert, or direct urgent call/message needing immediate attention.",
+                    ["normal"] = "Regular chat message, email, social notification, or app update that can safely wait until Focus/DND ends.",
+                    ["promotional"] = "Marketing, newsletter, discount offer, spam, or low-priority automated alert."
+                });
+            if (ok && choice == "urgent" && conf >= 0.80)
+            {
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (!_notifs.Contains(n) || n.Read) return;
+                    ShowNotification("Urgent · " + n.App, n.Title, n.Body, n.Glyph, urgent: true, item: n);
+                    NotifAppImg.Source = AppIcon(n.App);
+                });
+            }
+        }
+        catch { }
     }
 
     void UpdateBadge()
