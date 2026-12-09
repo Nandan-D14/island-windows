@@ -60,7 +60,7 @@ public partial class MainWindow : Window
         _leaveTimer.Tick += (_, _) =>
         {
             _leaveTimer.Stop();
-            if (System.Windows.Input.Keyboard.FocusedElement is TextBox || _pickerOpen || (_onboarding && _page == PageWelcome)) return;
+            if (System.Windows.Input.Keyboard.FocusedElement is TextBox || _pickerOpen || ColorPopover.Visibility == Visibility.Visible || (_onboarding && _page == PageWelcome)) return;
             if (WebKeepsIslandOpen()) { _leaveTimer.Start(); return; } // on / typing in a Claude · ChatGPT · Gemini page: check again shortly
             _hover = false; Refresh();
         };
@@ -261,7 +261,7 @@ public partial class MainWindow : Window
                : _covered ? View.Tucked
                : (_hasMedia || timerLive || _liveLine != null) ? View.Live
                : View.Idle;
-        if (v != View.Expanded) StopMirror(); // camera only runs while you're looking at it
+        if (v != View.Expanded) { StopMirror(); ColorPopover.Visibility = Visibility.Collapsed; } // camera only runs while you're looking at it
         if (v is not (View.VoiceMini or View.Assistant) && ActChip.Visibility == Visibility.Visible) HideChip();
 
         // compact contents
