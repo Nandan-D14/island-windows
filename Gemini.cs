@@ -25,6 +25,8 @@ class AiSettings
     public string LastBrief { get; set; } = "";
     public string Accent { get; set; } = "";
     public string PillStyle { get; set; } = "Glass";
+    public string IslandColor { get; set; } = "";     // custom hex tint "#RRGGBB", "" = default smoky glass
+    public int IslandTint { get; set; } = 68;         // tint strength 20..95 (%)
     public string Hotkey { get; set; } = "Alt";
     public int Screen { get; set; }
     public bool StartWithWindows { get; set; } = true;
