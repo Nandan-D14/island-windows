@@ -58,10 +58,10 @@ Get up and running in under a minute — no complicated installer required!
 
 | Distribution Package | Download Link | Notes |
 | :--- | :--- | :--- |
-| **Island v1.5.3 (Portable / Installer Zip)** | [**Download Island-v1.5.3-Windows-x64.zip**](https://github.com/Nandan-D14/island-windows/releases/download/v1.5.3/Island-v1.5.3-Windows-x64.zip) | Single-file executable ready to run |
+| **Island v1.5.6 (Portable / Installer Zip)** | [**Download Island-v1.5.6-Windows-x64.zip**](https://github.com/Nandan-D14/island-windows/releases/download/v1.5.6/Island-v1.5.6-Windows-x64.zip) | Single-file executable ready to run |
 
 ### ⚡ 30-Second Quick Start:
-1. **[Download the ZIP archive](https://github.com/Nandan-D14/island-windows/releases/download/v1.5.3/Island-v1.5.3-Windows-x64.zip)** and extract it to any folder.
+1. **[Download the ZIP archive](https://github.com/Nandan-D14/island-windows/releases/download/v1.5.6/Island-v1.5.6-Windows-x64.zip)** and extract it to any folder.
 2. Double-click **`Island.exe`**:
    - Click **Yes** to install it into your user profile (creates a Start Menu shortcut and auto-starts with Windows).
    - Or click **No** to run it in **100% portable mode** without modifying your system.
