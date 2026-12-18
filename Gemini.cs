@@ -13,8 +13,11 @@ namespace Island;
 class AiSettings
 {
     public string KeyEnc { get; set; } = "";
+    public string NebiusKeyEnc { get; set; } = "";
+    public string ExaKeyEnc { get; set; } = "";
     public string TextModel { get; set; } = "";
     public string LiveModel { get; set; } = "";
+    public string UiModel { get; set; } = "zai-org/GLM-5.4";
     public bool WakeWord { get; set; } = true;
     public bool Lyrics { get; set; } = true;
     public bool AiEnabled { get; set; } = true;
@@ -24,7 +27,7 @@ class AiSettings
     public bool Brief { get; set; } = true;
     public string LastBrief { get; set; } = "";
     public string Accent { get; set; } = "";
-    public string PillStyle { get; set; } = "Glass";
+    public string PillStyle { get; set; } = "Black";
     public string Hotkey { get; set; } = "Alt";
     public int Screen { get; set; }
     public bool StartWithWindows { get; set; } = true;
@@ -73,6 +76,76 @@ class AiSettings
         set => KeyEnc = value == "" ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value), null, DataProtectionScope.CurrentUser));
     }
 
+    // Nebius Token Factory key (DPAPI encrypted, with local NEBIUS_API_KEY env / .env fallback)
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string NebiusKey
+    {
+        get
+        {
+            try
+            {
+                if (NebiusKeyEnc != "")
+                    return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(NebiusKeyEnc), null, DataProtectionScope.CurrentUser));
+            }
+            catch { }
+            var env = Environment.GetEnvironmentVariable("NEBIUS_API_KEY");
+            if (!string.IsNullOrWhiteSpace(env)) return env.Trim();
+            foreach (var dir in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory(), Path.GetDirectoryName(FilePath) ?? "" })
+            {
+                if (string.IsNullOrWhiteSpace(dir)) continue;
+                var p = Path.Combine(dir, ".env");
+                if (!File.Exists(p)) continue;
+                try
+                {
+                    foreach (var line in File.ReadAllLines(p))
+                    {
+                        var t = line.Trim();
+                        if (t.StartsWith("NEBIUS_API_KEY=", StringComparison.OrdinalIgnoreCase))
+                            return t["NEBIUS_API_KEY=".Length..].Trim().Trim('"', '\'');
+                    }
+                }
+                catch { }
+            }
+            return "";
+        }
+        set => NebiusKeyEnc = value == "" ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value), null, DataProtectionScope.CurrentUser));
+    }
+
+    // Exa API key (DPAPI encrypted, with local EXA_API_KEY env / .env fallback)
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ExaKey
+    {
+        get
+        {
+            try
+            {
+                if (ExaKeyEnc != "")
+                    return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(ExaKeyEnc), null, DataProtectionScope.CurrentUser));
+            }
+            catch { }
+            var env = Environment.GetEnvironmentVariable("EXA_API_KEY");
+            if (!string.IsNullOrWhiteSpace(env)) return env.Trim();
+            foreach (var dir in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory(), Path.GetDirectoryName(FilePath) ?? "" })
+            {
+                if (string.IsNullOrWhiteSpace(dir)) continue;
+                var p = Path.Combine(dir, ".env");
+                if (!File.Exists(p)) continue;
+                try
+                {
+                    foreach (var line in File.ReadAllLines(p))
+                    {
+                        var t = line.Trim();
+                        if (t.StartsWith("EXA_API_KEY=", StringComparison.OrdinalIgnoreCase))
+                            return t["EXA_API_KEY=".Length..].Trim().Trim('"', '\'');
+                    }
+                }
+                catch { }
+            }
+            return "";
+        }
+        set => ExaKeyEnc = value == "" ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value), null, DataProtectionScope.CurrentUser));
+    }
+
     public static AiSettings Load()
     {
         try
@@ -101,6 +174,117 @@ class AiSettings
     }
 }
 
+// ---------- Exa Live Semantic Search & Content Extraction (https://api.exa.ai) ----------
+static class ExaClient
+{
+    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+
+    public sealed record ExaResult(string Title, string Url, string PublishedDate, List<string> Highlights);
+
+    public static async Task<List<ExaResult>> SearchAsync(string apiKey, string query, string? objective = null)
+    {
+        var list = new List<ExaResult>();
+        if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(query)) return list;
+
+        var body = new JsonObject
+        {
+            ["query"] = query.Trim(),
+            ["type"] = "auto",
+            ["contents"] = new JsonObject { ["highlights"] = true }
+        };
+        if (!string.IsNullOrWhiteSpace(objective))
+            body["objective"] = objective.Trim();
+
+        var req = new HttpRequestMessage(HttpMethod.Post, "https://api.exa.ai/search")
+        {
+            Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
+        };
+        req.Headers.Add("x-api-key", apiKey.Trim());
+
+        var res = await Http.SendAsync(req);
+        var json = await res.Content.ReadAsStringAsync();
+        if (!res.IsSuccessStatusCode)
+            throw new Exception($"Exa search ({(int)res.StatusCode}): {json[..Math.Min(220, json.Length)]}");
+
+        var results = JsonNode.Parse(json)?["results"]?.AsArray();
+        if (results == null) return list;
+        foreach (var r in results)
+        {
+            var title = r?["title"]?.GetValue<string>() ?? "";
+            var url = r?["url"]?.GetValue<string>() ?? "";
+            var date = r?["publishedDate"]?.GetValue<string>() ?? "";
+            var hls = new List<string>();
+            if (r?["highlights"] is JsonArray ha)
+                foreach (var h in ha)
+                    if (h?.GetValue<string>() is string hs && !string.IsNullOrWhiteSpace(hs))
+                        hls.Add(hs.Trim());
+            if (!string.IsNullOrWhiteSpace(url))
+                list.Add(new ExaResult(title, url, date, hls));
+        }
+        return list;
+    }
+
+    public static async Task<string> SearchTextAsync(string apiKey, string query, string? objective = null, int maxItems = 6)
+    {
+        var items = await SearchAsync(apiKey, query, objective);
+        if (items.Count == 0) return "No results found via Exa.";
+        var sb = new StringBuilder();
+        foreach (var it in items.Take(maxItems))
+        {
+            sb.AppendLine($"### {it.Title}");
+            sb.AppendLine($"URL: {it.Url}" + (string.IsNullOrWhiteSpace(it.PublishedDate) ? "" : $" | Published: {it.PublishedDate}"));
+            foreach (var h in it.Highlights.Take(3))
+                sb.AppendLine(h.Length > 700 ? h[..700] + "…" : h);
+            sb.AppendLine();
+        }
+        return sb.ToString().Trim();
+    }
+
+    public static async Task<string> GetContentsTextAsync(string apiKey, IEnumerable<string> urls, bool fullText = false)
+    {
+        var urlArr = new JsonArray();
+        foreach (var u in urls.Where(u => !string.IsNullOrWhiteSpace(u)).Take(5))
+            urlArr.Add(u.Trim());
+        if (urlArr.Count == 0) return "No valid URLs provided.";
+
+        var body = new JsonObject
+        {
+            ["urls"] = urlArr,
+            [fullText ? "text" : "highlights"] = true
+        };
+        var req = new HttpRequestMessage(HttpMethod.Post, "https://api.exa.ai/contents")
+        {
+            Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
+        };
+        req.Headers.Add("x-api-key", apiKey.Trim());
+
+        var res = await Http.SendAsync(req);
+        var json = await res.Content.ReadAsStringAsync();
+        if (!res.IsSuccessStatusCode)
+            throw new Exception($"Exa contents ({(int)res.StatusCode}): {json[..Math.Min(220, json.Length)]}");
+
+        var root = JsonNode.Parse(json);
+        var results = root?["results"]?.AsArray();
+        if (results == null || results.Count == 0) return "No content extracted from those URLs.";
+
+        var sb = new StringBuilder();
+        foreach (var r in results)
+        {
+            var title = r?["title"]?.GetValue<string>() ?? "";
+            var url = r?["url"]?.GetValue<string>() ?? "";
+            sb.AppendLine($"### {title} ({url})");
+            var txt = r?["text"]?.GetValue<string>();
+            if (!string.IsNullOrWhiteSpace(txt))
+                sb.AppendLine(txt.Length > 2400 ? txt[..2400] + "…" : txt);
+            else if (r?["highlights"] is JsonArray ha)
+                foreach (var h in ha)
+                    if (h?.GetValue<string>() is string hs) sb.AppendLine(hs.Trim());
+            sb.AppendLine();
+        }
+        return sb.ToString().Trim();
+    }
+}
+
 // ---------- Gemini REST (text + function calling) ----------
 static class Gemini
 {
@@ -122,23 +306,32 @@ static class Gemini
         }
     }
 
-    // ---------- model fallback: Gemini 4 Hydrogen has tight daily/monthly quota, so fall back smoothly to 3.x → Gemma 4 → 2.5 ----------
+    // ---------- 5-model circular fallback loop ----------
     static readonly string[] Fallbacks =
     [
         "gemini-4-hydrogen",
-        "gemini-3-flash-preview", "gemini-3.6-flash", "gemini-3.5-flash",
-        "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
-        "gemma-4-26b-a4b-it", "gemma-4-31b-it",
-        "gemini-2.5-flash", "gemini-2.5-flash-lite"
+        "gemini-3.8-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash"
     ];
-    // high-quota 3.x/lite chain for background polling, web search grounding, and quick utility calls (preserves Gemini 4 quota)
     static readonly string[] LightFallbacks =
     [
-        "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
-        "gemini-3.6-flash", "gemini-3.5-flash",
-        "gemma-4-26b-a4b-it", "gemma-4-31b-it",
-        "gemini-2.5-flash", "gemini-2.5-flash-lite"
+        "gemini-3.8-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-4-hydrogen"
     ];
+    static readonly string[] UiFallbacks =
+    [
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash"
+    ];
+    static int _uiLoopIdx;
     static readonly Dictionary<string, DateTime> Cooldown = [];
     public static string LastModel = "";
 
@@ -193,13 +386,13 @@ static class Gemini
     }
 
     // less hidden "thinking" = answers start sooner & use fewer tokens (Gemini 4/3 use a level, 2.5 a token budget)
-    static JsonObject ForModel(JsonObject payload, string model, bool minimal = false)
+    static JsonObject ForModel(JsonObject payload, string model, bool minimal = false, bool richThinking = false)
     {
         var p = payload.DeepClone().AsObject();
-        var level = minimal ? "minimal" : "low";
+        var level = minimal ? "minimal" : richThinking ? "medium" : "low";
         JsonObject? thinking = model.StartsWith("gemini-4") ? new() { ["thinkingLevel"] = level }
                              : model.StartsWith("gemini-3") && !model.Contains("lite") ? new() { ["thinkingLevel"] = level }
-                             : model.StartsWith("gemini-2.5-flash") && !model.Contains("lite") ? new() { ["thinkingBudget"] = minimal ? 0 : 512 } : null;
+                             : model.StartsWith("gemini-2.5") && !model.Contains("lite") ? new() { ["thinkingBudget"] = minimal ? 0 : richThinking ? 2048 : 512 } : null;
         if (thinking != null)
         {
             var gc = p["generationConfig"] as JsonObject ?? new JsonObject();
@@ -225,8 +418,240 @@ static class Gemini
 
     static string CapResult(string s) => s.Length <= 6000 ? s : s[..6000] + "\n…(truncated for token efficiency)";
 
+    public const string NebiusBase = "https://api.studio.nebius.com/v1";
+    public const string NebiusDefaultModel = "zai-org/GLM-5.4";
+    static readonly string[] NebiusFallbacks = ["zai-org/GLM-5.4", "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast", "zai-org/GLM-5.3-Flash"];
+
+    // Text requests opt in explicitly. No model key or endpoint is accepted from generated UI.
+    internal static string? GatewayModel =>
+        Environment.GetEnvironmentVariable("ISLAND_OPENUI_GATEWAY_MODEL")?.Trim();
+    internal static bool GatewaySelected => !string.IsNullOrWhiteSpace(GatewayModel);
+
+    static async Task<string> GenerateChatUiStream(
+        string credential,
+        string model,
+        string systemPrompt,
+        string userPrompt,
+        Action<string> onChunk,
+        Action<string>? onModelTry = null, CancellationToken cancellationToken = default, bool gateway = false)
+    {
+        var provider = gateway ? "OpenUI Gateway" : "Nebius";
+        var endpoint = gateway ? "https://api.thesys.dev/v1" : NebiusBase;
+        var primary = string.IsNullOrWhiteSpace(model) || !model.Contains('/') ? NebiusDefaultModel : model;
+        var candidates = gateway ? new List<string> { model } : new[] { primary }.Concat(NebiusFallbacks).Distinct().ToList();
+        Exception? lastEx = null;
+
+        foreach (var m in candidates)
+        {
+            cancellationToken.ThrowIfCancellationRequested(); onModelTry?.Invoke(m);
+            var payload = new JsonObject
+            {
+                ["model"] = m,
+                ["stream"] = true,
+                ["temperature"] = 0.25,
+                ["max_tokens"] = 12288,
+                ["messages"] = new JsonArray(
+                    new JsonObject { ["role"] = "system", ["content"] = systemPrompt },
+                    new JsonObject { ["role"] = "user", ["content"] = userPrompt }
+                )
+            };
+            if (!gateway && m.StartsWith("zai-org/GLM", StringComparison.OrdinalIgnoreCase))
+                payload["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
+
+            try
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken); cts.CancelAfter(TimeSpan.FromSeconds(65));
+                using var req = new HttpRequestMessage(HttpMethod.Post, $"{endpoint}/chat/completions")
+                {
+                    Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
+                };
+                req.Headers.Add("Authorization", $"Bearer {credential}");
+
+                using var res = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                if (!res.IsSuccessStatusCode)
+                {
+                    lastEx = new Exception($"{provider} request failed ({(int)res.StatusCode}).");
+                    continue;
+                }
+
+                LastModel = m;
+                var full = new StringBuilder();
+                using var reader = new StreamReader(await res.Content.ReadAsStreamAsync(cts.Token));
+                while (await reader.ReadLineAsync(cts.Token) is string line)
+                {
+                    if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+                    var json = line[5..].Trim();
+                    if (json is "" or "[DONE]") continue;
+                    try
+                    {
+                        var node = JsonNode.Parse(json);
+                        if (node?["error"] != null) throw new InvalidDataException($"{provider} interrupted the widget stream.");
+                        var txt = node?["choices"]?[0]?["delta"]?["content"]?.GetValue<string>();
+                        if (!string.IsNullOrEmpty(txt))
+                        {
+                            full.Append(txt);
+                            onChunk(txt);
+                        }
+                    }
+                    catch (JsonException) { /* Ignore malformed SSE keep-alives. */ }
+                }
+                if (full.Length > 0) return full.ToString();
+                lastEx = new Exception($"{provider} returned an empty OpenUI stream.");
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; } catch (Exception ex) { lastEx = ex; }
+        }
+        throw lastEx ?? new Exception("Nebius OpenUI generation failed.");
+    }
+
+    // Dedicated UI generator: tries Nebius (zai-org/GLM-5.4 → DeepSeek-V4.1-Flash) first when configured,
+    // then falls back to circular Gemini 5-model loop:
+    // gemini-4-hydrogen → gemini-3.8-flash → gemini-3.5-flash → gemini-3.5-flash-lite → gemini-3.6-flash
+    public static async Task<string> GenerateOpenUiStream(
+        string key,
+        string preferredModel,
+        string systemPrompt,
+        string userPrompt,
+        byte[]? screenJpeg,
+        bool useWebSearch,
+        Action<string> onChunk,
+        Action<string>? onModelTry = null,
+        string? nebiusKey = null, CancellationToken cancellationToken = default)
+    {
+        if (screenJpeg == null && GatewaySelected)
+        {
+            var token = Environment.GetEnvironmentVariable("THESYS_API_KEY");
+            if (string.IsNullOrWhiteSpace(token))
+                throw new InvalidOperationException("OpenUI Gateway is selected but its credential is missing.");
+            return await GenerateChatUiStream(token, GatewayModel!, systemPrompt, userPrompt, onChunk,
+                onModelTry, cancellationToken, gateway: true);
+        }
+        if (!string.IsNullOrWhiteSpace(nebiusKey) && screenJpeg == null)
+        {
+            try
+            {
+                var nebModel = !string.IsNullOrWhiteSpace(preferredModel) && preferredModel.Contains('/')
+                    ? preferredModel
+                    : NebiusDefaultModel;
+                return await GenerateChatUiStream(nebiusKey, nebModel, systemPrompt, userPrompt, onChunk, onModelTry, cancellationToken);
+            }
+            catch
+            {
+                // seamlessly fall back to Gemini loop if Nebius is temporarily unavailable
+                if (cancellationToken.IsCancellationRequested || string.IsNullOrWhiteSpace(key)) throw;
+            }
+        }
+        // Build circular ring starting at current loop pointer (or preferredModel if manually overridden via /ui-model)
+        int start = Array.IndexOf(UiFallbacks, preferredModel);
+        if (start < 0 || preferredModel == UiFallbacks[0]) start = _uiLoopIdx % UiFallbacks.Length;
+
+        var ring = new List<string>(UiFallbacks.Length);
+        for (int i = 0; i < UiFallbacks.Length; i++)
+            ring.Add(UiFallbacks[(start + i) % UiFallbacks.Length]);
+        if (!string.IsNullOrWhiteSpace(preferredModel) && !ring.Contains(preferredModel))
+            ring.Insert(0, preferredModel);
+
+        int lastCode = 0; string lastErr = "", lastBody = "";
+        // Up to 2 full loops through the 5-model ring (skips cooled-down models on round 1; retries soonest on round 2)
+        for (int round = 0; round < 2; round++)
+        {
+            var candidates = round == 0
+                ? ring.Where(m => !Cooldown.TryGetValue(m, out var until) || until < DateTime.Now).ToList()
+                : ring.OrderBy(m => Cooldown.GetValueOrDefault(m)).ToList();
+            if (candidates.Count == 0)
+            {
+                if (round == 0) continue;
+                candidates = ring;
+            }
+
+            foreach (var m in candidates)
+            {
+                bool richThink = !m.Contains("lite", StringComparison.OrdinalIgnoreCase);
+                cancellationToken.ThrowIfCancellationRequested(); onModelTry?.Invoke(m);
+
+                // Try with Google Search first when requested; on HTTP 400 retry same model without tools
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    bool attachSearch = useWebSearch && pass == 0;
+                    if (pass == 1 && !useWebSearch) break;
+
+                    var parts = new JsonArray(new JsonObject { ["text"] = userPrompt });
+                    if (screenJpeg is { Length: > 0 })
+                        parts.Add(new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = "image/jpeg", ["data"] = Convert.ToBase64String(screenJpeg) } });
+
+                    var payload = new JsonObject
+                    {
+                        ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = systemPrompt }) },
+                        ["contents"] = new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = parts }),
+                        ["generationConfig"] = new JsonObject { ["temperature"] = 0.35, ["maxOutputTokens"] = 16384 }
+                    };
+                    if (attachSearch)
+                        payload["tools"] = new JsonArray(new JsonObject { ["google_search"] = new JsonObject() });
+
+                    try
+                    {
+                        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken); cts.CancelAfter(TimeSpan.FromSeconds(65));
+                        var req = new HttpRequestMessage(HttpMethod.Post, $"{Base}/models/{m}:streamGenerateContent?alt=sse")
+                        { Content = new StringContent(ForModel(payload, m, minimal: false, richThinking: richThink).ToJsonString(), Encoding.UTF8, "application/json") };
+                        req.Headers.Add("x-goog-api-key", key);
+                        using var res = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                        if (!res.IsSuccessStatusCode)
+                        {
+                            var body = await res.Content.ReadAsStringAsync(cts.Token);
+                            lastCode = (int)res.StatusCode; lastErr = ErrorOf(body); lastBody = body;
+                            if (lastCode == 400 && attachSearch && pass == 0) continue; // retry same model without google_search
+                            if (lastCode == 429 && !lastBody.Contains("prepayment", StringComparison.OrdinalIgnoreCase)) Cooldown[m] = DateTime.Now + RetryAfter(lastBody);
+                            else if (lastCode == 404 || lastBody.Contains("prepayment", StringComparison.OrdinalIgnoreCase)) Cooldown[m] = DateTime.Now.AddHours(12);
+                            else Cooldown[m] = DateTime.Now.AddSeconds(45);
+                            // advance circular loop pointer to the next model
+                            int mi = Array.IndexOf(UiFallbacks, m);
+                            if (mi >= 0) _uiLoopIdx = (mi + 1) % UiFallbacks.Length;
+                            break;
+                        }
+
+                        LastModel = m;
+                        int okIdx = Array.IndexOf(UiFallbacks, m);
+                        if (okIdx >= 0) _uiLoopIdx = (okIdx + 1) % UiFallbacks.Length; // rotate across the 5 models each call
+
+                        var full = new StringBuilder();
+                        using var reader = new StreamReader(await res.Content.ReadAsStreamAsync(cts.Token));
+                        while (await reader.ReadLineAsync(cts.Token) is string line)
+                        {
+                            if (!line.StartsWith("data: ", StringComparison.Ordinal)) continue;
+                            var json = line[6..].Trim();
+                            if (json is "" or "[DONE]") continue;
+                            try
+                            {
+                                var node = JsonNode.Parse(json);
+                                var ps = node?["candidates"]?[0]?["content"]?["parts"]?.AsArray();
+                                if (ps == null) continue;
+                                foreach (var pt in ps)
+                                {
+                                    if (pt?["thought"]?.GetValue<bool>() == true) continue;
+                                    var txt = pt?["text"]?.GetValue<string>();
+                                    if (!string.IsNullOrEmpty(txt))
+                                    {
+                                        full.Append(txt);
+                                        onChunk(txt);
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
+                        if (full.Length > 0) return full.ToString();
+                        break;
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; } catch (Exception ex) { lastCode = 503; lastErr = ex.Message; break; }
+                }
+            }
+            if (round == 0) await Task.Delay(1500, cancellationToken);
+        }
+        throw new Exception(lastCode == 429
+            ? "All 5 models in the loop (hydrogen → 3.8-flash → 3.5-flash → 3.5-flash-lite → 3.6-flash) hit quota right now. Wait ~60s and try again."
+            : (lastErr != "" ? lastErr : $"UI generation failed ({lastCode})"));
+    }
+
     // same as Generate(), but streams: onText gets each piece of the answer as it's written
-    static async Task<JsonObject> GenerateStream(string key, string model, JsonObject payload, Action<string> onText)
+    static async Task<JsonObject> GenerateStream(string key, string model, JsonObject payload, Action<string> onText, CancellationToken ct = default, bool richThinking = false)
     {
         var chain = new[] { model }.Concat(Fallbacks).Where(m => m != "").Distinct()
             .Where(m => !Cooldown.TryGetValue(m, out var until) || until < DateTime.Now).ToList();
@@ -234,14 +659,16 @@ static class Gemini
         int lastCode = 0; string lastErr = "", lastBody = "";
         foreach (var m in chain)
         {
+            ct.ThrowIfCancellationRequested();
             for (int attempt = 0; attempt < 2; attempt++)
             {
                 HttpResponseMessage res;
                 try
                 {
-                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(18));
+                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    cts.CancelAfter(TimeSpan.FromSeconds(richThinking ? 30 : 18));
                     var req = new HttpRequestMessage(HttpMethod.Post, $"{Base}/models/{m}:streamGenerateContent?alt=sse")
-                    { Content = new StringContent(ForModel(payload, m).ToJsonString(), Encoding.UTF8, "application/json") };
+                    { Content = new StringContent(ForModel(payload, m, minimal: false, richThinking: richThinking).ToJsonString(), Encoding.UTF8, "application/json") };
                     req.Headers.Add("x-goog-api-key", key);
                     res = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
                     if (!res.IsSuccessStatusCode)
@@ -252,11 +679,12 @@ static class Gemini
                         break;
                     }
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex) { lastCode = 503; lastErr = ex.Message; break; }
                 LastModel = m;
                 var parts = new JsonArray();
-                using var reader = new StreamReader(await res.Content.ReadAsStreamAsync());
-                while (await reader.ReadLineAsync() is string line)
+                using var reader = new StreamReader(await res.Content.ReadAsStreamAsync(ct));
+                while (await reader.ReadLineAsync(ct) is string line)
                 {
                     if (!line.StartsWith("data:")) continue;
                     foreach (var p in JsonNode.Parse(line[5..])?["candidates"]?[0]?["content"]?["parts"]?.AsArray() ?? [])
@@ -290,35 +718,76 @@ static class Gemini
             : lastCode is 500 or 503 ? "Gemini is overloaded right now. Try again in a minute." : lastErr);
     }
 
-    // chat turn with live text: loops through tool calls like Ask(), streaming every round
+    // chat turn with live text: loops through tool calls like Ask(), streaming every round.
+    // Supports single-hop inline tool screenshots (auto-prunes old tool screenshots) and instant CancellationToken abort.
     public static async Task<string> AskStream(string key, string model, string system, JsonArray history, JsonArray tools,
-                                               Func<string, JsonObject, Task<string>> exec, Action<string> onText)
+                                               Func<string, JsonObject, Task<string>> exec, Action<string> onText,
+                                               Func<(byte[] jpg, string caption)?>? consumeImage = null,
+                                               CancellationToken ct = default,
+                                               bool richThinking = false)
     {
-        for (int round = 0; round < 15; round++)
+        for (int round = 0; round < 25; round++)
         {
+            if (ct.IsCancellationRequested) return "Stopped.";
             var payload = new JsonObject
             {
                 ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = system }) },
                 ["contents"] = history.DeepClone(),
                 ["tools"] = new JsonArray(new JsonObject { ["functionDeclarations"] = tools.DeepClone() })
             };
-            var content = await GenerateStream(key, model, payload, onText);
+            // Escalate reasoning depth automatically once the agent enters a multi-step tool loop
+            bool deepTurn = richThinking || round >= 1;
+            JsonObject content;
+            try { content = await GenerateStream(key, model, payload, onText, ct, richThinking: deepTurn); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return "Stopped."; }
+            if (ct.IsCancellationRequested) return "Stopped.";
             var parts = content["parts"]!.AsArray();
             if (parts.Count == 0) return "(no answer)";
-            history.Add(content.DeepClone());
             var calls = parts.Where(p => p?["functionCall"] != null).Select(p => p!["functionCall"]!).ToList();
             if (calls.Count == 0)
+            {
+                history.Add(content.DeepClone());
                 return string.Concat(parts.Select(p => p?["text"]?.GetValue<string>() ?? "")).Trim();
+            }
+            history.Add(content.DeepClone());
             var responses = new JsonArray();
             foreach (var c in calls)
             {
+                if (ct.IsCancellationRequested)
+                {
+                    if (history.Count > 0) history.RemoveAt(history.Count - 1); // never leave an unpaired functionCall
+                    return "Stopped.";
+                }
                 var name = c["name"]!.GetValue<string>();
                 var result = CapResult(await exec(name, c["args"]?.AsObject() ?? []));
                 responses.Add(new JsonObject { ["functionResponse"] = new JsonObject { ["name"] = name, ["response"] = new JsonObject { ["result"] = result } } });
             }
+            if (ct.IsCancellationRequested)
+            {
+                if (history.Count > 0) history.RemoveAt(history.Count - 1);
+                return "Stopped.";
+            }
+            var img = consumeImage?.Invoke();
+            if (img is var (jpg, caption) && jpg.Length > 0)
+            {
+                PruneInlineImages(history);
+                responses.Add(new JsonObject { ["text"] = caption });
+                responses.Add(new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = "image/jpeg", ["data"] = Convert.ToBase64String(jpg) } });
+            }
             history.Add(new JsonObject { ["role"] = "user", ["parts"] = responses });
         }
         return "Done.";
+    }
+
+    static void PruneInlineImages(JsonArray history)
+    {
+        foreach (var turn in history)
+        {
+            if (turn?["parts"] is not JsonArray ps) continue;
+            for (int i = 0; i < ps.Count; i++)
+                if (ps[i]?["inlineData"] != null)
+                    ps[i] = new JsonObject { ["text"] = "(earlier screenshot)" };
+        }
     }
     // pick the newest Flash text model and newest Live (bidi) model the key can use
     public static async Task<(string text, string live)> PickModels(string key)
@@ -341,7 +810,7 @@ static class Gemini
         }
         static double Rank(string n) => Ver(n) * 10 - (n.Contains("preview") || n.Contains("exp") ? 1 : 0);
 
-        string[] preferredText = ["gemini-4-hydrogen", "gemini-3-flash-preview", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-26b-a4b-it", "gemma-4-31b-it", "gemini-2.5-flash"];
+        string[] preferredText = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.6-flash"];
         var availText = models.Where(m => m.methods.Contains("generateContent")).Select(m => m.name).ToHashSet();
         var text = preferredText.FirstOrDefault(availText.Contains) ?? "gemini-4-hydrogen";
 
@@ -355,7 +824,7 @@ static class Gemini
     public static async Task<string> Ask(string key, string model, string system, JsonArray history, JsonArray tools,
                                          Func<string, JsonObject, Task<string>> exec)
     {
-        for (int round = 0; round < 15; round++)
+        for (int round = 0; round < 25; round++)
         {
             var payload = new JsonObject
             {
@@ -458,6 +927,38 @@ static class Gemini
         var body = await Generate(key, model, payload, light: light, minimal: light);
         var parts = JsonNode.Parse(body)?["candidates"]?[0]?["content"]?["parts"]?.AsArray() ?? [];
         return string.Concat(parts.Select(p => p?["text"]?.GetValue<string>() ?? "")).Trim();
+    }
+
+    // Fast 2x micro-zoom pinpoint for small unnamed icons (0..100 local grid inside a 320px crop)
+    public static async Task<(bool found, double gx, double gy)> PinpointInCrop(string key, string model, byte[] cropJpg, string target)
+    {
+        if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(target)) return (false, 50, 50);
+        try
+        {
+            var payload = new JsonObject
+            {
+                ["contents"] = new JsonArray(new JsonObject
+                {
+                    ["role"] = "user",
+                    ["parts"] = new JsonArray(
+                        new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = "image/jpeg", ["data"] = Convert.ToBase64String(cropJpg) } },
+                        new JsonObject { ["text"] = $"This is a 2x zoomed square crop of the screen with faint dotted guide lines at 25, 50, and 75 on both axes (0,0 top-left to 100,100 bottom-right). Locate the exact center of the small icon/button \"{target}\". Reply ONLY with valid JSON: {{\"found\":true,\"x\":50,\"y\":50}} or {{\"found\":false,\"x\":50,\"y\":50}}." })
+                }),
+                ["generationConfig"] = new JsonObject { ["maxOutputTokens"] = 60, ["responseMimeType"] = "application/json" }
+            };
+            var body = await Generate(key, model, payload, light: true, minimal: true);
+            var parts = JsonNode.Parse(body)?["candidates"]?[0]?["content"]?["parts"]?.AsArray() ?? [];
+            var raw = string.Concat(parts.Select(p => p?["text"]?.GetValue<string>() ?? "")).Trim();
+            var m = System.Text.RegularExpressions.Regex.Match(raw, @"\{[\s\S]*\}");
+            if (!m.Success) return (false, 50, 50);
+            var jo = JsonNode.Parse(m.Value)?.AsObject();
+            bool found = jo?["found"]?.GetValue<bool>() == true;
+            double gx = jo?["x"]?.GetValue<double>() ?? 50;
+            double gy = jo?["y"]?.GetValue<double>() ?? 50;
+            if (!found || gx < 2 || gx > 98 || gy < 2 || gy > 98) return (false, 50, 50);
+            return (true, gx, gy);
+        }
+        catch { return (false, 50, 50); }
     }
 
     // one-shot text prompt (translate etc.; light=true uses 3.x Flash/Lite to preserve Gemini 4 quota)
@@ -692,6 +1193,7 @@ sealed class LiveSession : IDisposable
     int _tailMs = 170;   // ~170 ms on laptop/wired speakers, ~320 ms on Bluetooth
     bool _drop;          // after an interrupt: discard the rest of the current model reply
     int _loud;           // consecutive mic chunks that sound like the user while the model is speaking
+    public volatile bool AnsweringOnScreen;
     public bool Paused;  // session stays open, mic audio isn't sent
     long _muteUntil;     // ignore the mic briefly (our own start chime)
     public void MuteMic(int ms) => _muteUntil = Environment.TickCount64 + ms;
@@ -962,7 +1464,7 @@ sealed class LiveSession : IDisposable
         var level = (float)Math.Min(1, rms / 6000);
         Level?.Invoke(level);
         if (Paused) return;
-        if (Environment.TickCount64 < _muteUntil)
+        if (AnsweringOnScreen || Environment.TickCount64 < _muteUntil)
         {
             _ = Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audio"] = new JsonObject { ["data"] = Silence100ms, ["mimeType"] = "audio/pcm;rate=16000" } } });
             return;

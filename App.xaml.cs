@@ -18,7 +18,8 @@ public partial class App : System.Windows.Application
         if (!first) Environment.Exit(0);
 
         var startup = AiSettings.Load().StartWithWindows;
-        Task.Run(() => RegisterStartup(startup)); // in the background: never slows down the island appearing
+        if (!Environment.GetCommandLineArgs().Contains("--portable") && string.IsNullOrEmpty(typeof(App).Assembly.Location))
+            Task.Run(() => RegisterStartup(startup)); // in the background: never slows down the island appearing
 
         // never let one bad event kill the island; log it instead
         DispatcherUnhandledException += (_, e) => { Write(e.Exception); e.Handled = true; };

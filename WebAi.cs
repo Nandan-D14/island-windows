@@ -73,7 +73,12 @@ public partial class MainWindow
         foreach (var b in WebSiteRow.Children.OfType<Button>()) Seg(b, (string)b.CommandParameter == key);
         foreach (var (k, b) in _tabWeb) Seg(b, k == key);
         EnsureWebWin();
-        foreach (var (k, v) in _webs) v.Visibility = k == key ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var (k, v) in _webs)
+        {
+            bool active = k == key;
+            v.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            SetWebLowMem(v, !active);
+        }
         _webSeen[key] = DateTime.Now;
         SyncWeb();
         if (_webs.ContainsKey(key)) { _webMsg!.Visibility = Visibility.Collapsed; return; }
@@ -148,7 +153,11 @@ public partial class MainWindow
         var t = WebTarget();
         if (t is not { } tg || _webs.Count == 0 && _webMsg?.Visibility != Visibility.Visible)
         {
-            if (_webWin.IsVisible) _webWin.Hide();
+            if (_webWin.IsVisible)
+            {
+                _webWin.Hide();
+                foreach (var v in _webs.Values) SetWebLowMem(v, true);
+            }
             return;
         }
         var (host, area) = tg;
@@ -166,7 +175,31 @@ public partial class MainWindow
         if (Math.Abs(_webWin.Top - y) > 0.5) _webWin.Top = y;
         if (Math.Abs(_webWin.Width - w) > 0.5) _webWin.Width = w;
         if (Math.Abs(_webWin.Height - h) > 0.5) _webWin.Height = h;
-        if (!_webWin.IsVisible) _webWin.Show();
+        if (!_webWin.IsVisible)
+        {
+            if (_webs.TryGetValue(_site, out var activeWv)) SetWebLowMem(activeWv, false);
+            _webWin.Show();
+        }
+    }
+
+    static async void SetWebLowMem(WebView2 wv, bool low)
+    {
+        try
+        {
+            var core = wv.CoreWebView2;
+            if (core == null) return;
+            if (low)
+            {
+                core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
+                await core.TrySuspendAsync();
+            }
+            else
+            {
+                core.Resume();
+                core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
+            }
+        }
+        catch { }
     }
 
     // the mouse is over the page window (counts as hovering the island)
@@ -184,12 +217,12 @@ public partial class MainWindow
     // typing in a page inside the island keeps it open
     bool WebKeepsIslandOpen() => _webHost == this && _webWin is { IsVisible: true } && (_webWin.IsActive || CursorOnWeb());
 
-    // every minute: a site you haven't looked at for 15 min is closed to free memory (you stay signed in)
+    // every minute: a site you haven't looked at for 5 min is closed to free memory (you stay signed in)
     void TrimWebs()
     {
         bool showing = _webWin?.IsVisible == true;
         foreach (var key in _webs.Keys.ToList())
-            if (!(showing && key == _site) && (DateTime.Now - _webSeen.GetValueOrDefault(key)).TotalMinutes > 15) DropWeb(key);
+            if (!(showing && key == _site) && (DateTime.Now - _webSeen.GetValueOrDefault(key)).TotalMinutes > 5) DropWeb(key);
     }
 
     // after the current event has fully returned, and the same link at most once every 3 s

@@ -1,0 +1,16 @@
+name = "island-license"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# 1. Create a KV namespace with: npx wrangler kv namespace create LICENSES
+# 2. Paste the returned id below.
+[[kv_namespaces]]
+binding = "LICENSES"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+[vars]
+# Use "https://test.dodopayments.com" while testing, then switch to "https://live.dodopayments.com"
+DODO_API_BASE = "https://test.dodopayments.com"
+# Set these from your Dodo Payments dashboard so keys from other stores/products are rejected
+DODO_BUSINESS_ID = "REPLACE_WITH_YOUR_DODO_BUSINESS_ID"
+DODO_PRODUCT_ID = "REPLACE_WITH_YOUR_DODO_PRODUCT_ID"

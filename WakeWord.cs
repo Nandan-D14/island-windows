@@ -133,7 +133,7 @@ public partial class MainWindow
         Microsoft.Win32.SystemEvents.SessionSwitch += (_, e) =>
         {
             _locked = e.Reason is Microsoft.Win32.SessionSwitchReason.SessionLock or Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect;
-            Dispatcher.BeginInvoke(UpdateWakePower);
+            Dispatcher.BeginInvoke(() => { if (_locked) _question?.Close(); UpdateWakePower(); });
         };
         WakeBtn.IsChecked = _ai.WakeWord;
     }

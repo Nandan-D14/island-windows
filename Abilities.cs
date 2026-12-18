@@ -98,7 +98,13 @@ public partial class MainWindow
                         SetNotifMode(mode); return "Notification mode: " + mode;
                     }
                 case "dnd_status": return DndStatus();
-                case "switch_to_window": { var w = FindWin(S("name")); if (w == null) return "No open window like that."; Front(w.H); return $"Switched to {w.Proc}"; }
+                case "switch_to_window":
+                    {
+                        var w = FindWin(S("name")); if (w == null) return "No open window like that.";
+                        Front(w.H);
+                        await CapturePostActionFrameAsync($"(Screen after switching to {w.Proc} — inspect and continue any remaining steps)", delayMs: 220);
+                        return $"Switched to {w.Proc} (fresh screenshot attached)";
+                    }
                 case "snap_window": { var w = FindWin(S("name")); if (w == null) return "No open window like that."; return Snap(w.H, S("position")); }
                 case "minimize_all": { dynamic sh = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!; sh.MinimizeAll(); _pendingUndo = () => { dynamic s2 = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!; s2.UndoMinimizeALL(); }; return "Minimized"; }
                 case "close_app":
@@ -168,7 +174,18 @@ public partial class MainWindow
                 case "delete_routine": { int n = _routines.RemoveAll(r => r.Name.Equals(S("name"), StringComparison.OrdinalIgnoreCase)); SaveRoutines(); return n == 0 ? "No routine with that name." : "Deleted"; }
                 case "get_selected_text": return await GrabSelection();
                 case "list_controls": { var w = FindWin(S("window")); if (w == null) return "No open window like that."; return await Task.Run(() => ListControls(w.H)); }
-                case "click_control": { var w = FindWin(S("window")); if (w == null) return "No open window like that."; if (ScreenGrab.IsPrivate(w.Title, w.Proc)) return "Blocked: private or banking window."; return await ClickControlAsync(w.H, S("control")); }
+                case "click_control":
+                    {
+                        var w = FindWin(S("window")); if (w == null) return "No open window like that.";
+                        if (ScreenGrab.IsPrivate(w.Title, w.Proc)) return "Blocked: private or banking window.";
+                        var ctrl = S("control");
+                        if (AgentGrounder.IsRiskyLabel(ctrl) &&
+                            !await AskUser($"Click “{ctrl}” in {w.Title}", "Real-button safety check paused before a send, purchase, or delete action.", "control"))
+                            return "User denied clicking that control.";
+                        var res = await ClickControlAsync(w.H, ctrl);
+                        await CapturePostActionFrameAsync($"(Screen after clicking “{ctrl}”)");
+                        return res;
+                    }
                 case "type_text":
                     {
                         var wn = S("window").Trim();
@@ -196,13 +213,20 @@ public partial class MainWindow
                             await Task.Delay(90);
                         }
                         TypeUnicode(S("text"));
-                        if (a["press_enter"]?.GetValue<bool>() == true)
+                        bool pressEnter = a["press_enter"]?.GetValue<bool>() == true;
+                        if (pressEnter)
                         {
+                            var (ap, at) = ActiveApp();
+                            bool isMessaging = System.Text.RegularExpressions.Regex.IsMatch(ap + " " + at, @"\b(whatsapp|telegram|discord|slack|teams|messenger|signal|messages|gmail|outlook|mail)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+                                && !System.Text.RegularExpressions.Regex.IsMatch(S("field"), @"\b(search|find|filter|address|url)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                            if (isMessaging && !await AskUser($"Send “{Short(S("text"))}” in {at}", "Paused before pressing Enter in a messaging or email app.", "control"))
+                                return "Typed the text, but user chose not to press Enter/Send yet.";
                             await Task.Delay(50);
                             var ent = new[] { KeyEv(0x0D, false), KeyEv(0x0D, true) };
                             SendInput((uint)ent.Length, ent, Marshal.SizeOf<Input>());
                         }
-                        return a["press_enter"]?.GetValue<bool>() == true ? "Typed and pressed Enter" : "Typed";
+                        await CapturePostActionFrameAsync(pressEnter ? "(Screen after typing and pressing Enter)" : "(Screen after typing)");
+                        return pressEnter ? "Typed and pressed Enter" : "Typed";
                     }
             }
         }

@@ -5,7 +5,16 @@
 [Oo]bj/
 publish/
 dist/
+# Prebuilt OpenUI stage bundle is embedded into Island.csproj as a resource
+!openui-stage/dist/
+!openui-stage/dist/index.html
+!openui-stage/dist/openui-prompt.txt
+node_modules/
 *.zip
+# Separate website repo & local artifacts
+/web/
+/my-video/
+/artifacts/
 
 # Visual Studio temporary files, user settings, caches
 .vs/

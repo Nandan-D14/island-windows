@@ -53,6 +53,7 @@ public partial class MainWindow
     // voice tool calls go through here: chip while it runs, a friendly result after
     async Task<string> VoiceExec(string name, JsonObject a)
     {
+        if (name == "ask_input") return await Dispatcher.InvokeAsync(() => Gate(name, a, voice: true)).Task.Unwrap();
         var busy = await Dispatcher.InvokeAsync(() => BusyText(name, a));
         if (busy != null) await Dispatcher.InvokeAsync(() => ShowChip(busy, 15000));
         var result = await Exec(name, a);

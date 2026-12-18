@@ -13,6 +13,7 @@ public partial class MainWindow
     record NotifItem(DateTime At, string App, string Title, string Body, string Glyph, bool Held, uint Id = 0, ImageSource? Logo = null)
     {
         public bool Read { get; set; }
+        public bool WhatsApp { get; init; }
     }
     readonly List<NotifItem> _notifs = [];
 
@@ -35,16 +36,17 @@ public partial class MainWindow
             catch { }
         }
         if (logo != null) _appIcons[t.App] = logo;
-        AddNotif(t.App, t.Title, t.Body, "\uEA8F", t.Id, t.Fresh, t.At);
+        AddNotif(t.App, t.Title, t.Body, "\uEA8F", t.Id, t.Fresh, t.At,
+            whatsApp: t.Aumid.StartsWith("5319275A.51895FA4EA97F_cv1g1gvanyjgm!", StringComparison.OrdinalIgnoreCase));
     }
 
     // Windows toasts + island reminders land here (urgent = reminders: they come through DND / focus)
-    void AddNotif(string app, string title, string body, string glyph = "\uEA8F", uint id = 0, bool pop = true, DateTime? at = null, bool urgent = false)
+    void AddNotif(string app, string title, string body, string glyph = "\uEA8F", uint id = 0, bool pop = true, DateTime? at = null, bool urgent = false, bool whatsApp = false)
     {
         // the same toast is sometimes reported twice
         if (_notifs.Any(x => x.App == app && x.Title == title && x.Body == body && Math.Abs((x.At - (at ?? DateTime.Now)).TotalSeconds) < 5)) return;
         bool muted = _ai.MutedApps.Contains(app, StringComparer.OrdinalIgnoreCase);
-        var n = new NotifItem(at ?? DateTime.Now, app, title, body, glyph, pop && !urgent && (_focus || muted || DndActive), id) { Read = !pop };
+        var n = new NotifItem(at ?? DateTime.Now, app, title, body, glyph, pop && !urgent && (_focus || muted || DndActive), id) { Read = !pop, WhatsApp = whatsApp };
         _notifs.Insert(0, n);
         _notifs.Sort((a, b) => b.At.CompareTo(a.At));
         if (_notifs.Count > 60) _notifs.RemoveAt(_notifs.Count - 1);
@@ -144,6 +146,8 @@ public partial class MainWindow
         var title = new TextBlock { Text = n.Title, FontSize = 13, FontWeight = n.Read ? FontWeights.Normal : FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         var body = new TextBlock { Text = n.Body, FontSize = 12, Foreground = new SolidColorBrush(Color.FromArgb(0xC8, 255, 255, 255)), TextWrapping = TextWrapping.Wrap, MaxHeight = 34, TextTrimming = TextTrimming.CharacterEllipsis, Visibility = n.Body == "" ? Visibility.Collapsed : Visibility.Visible };
         var text = new StackPanel { Children = { head, title, body } };
+        if (n.WhatsApp && n.Title.Length > 0 && n.Body.Length > 0)
+            text.Children.Add(WhatsAppReply(n));
 
         Button Act(string glyph, Action a)
         {

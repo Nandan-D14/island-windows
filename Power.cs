@@ -30,7 +30,12 @@ public partial class MainWindow
         double D(string k) => double.TryParse(a[k]?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : 0;
         switch (name)
         {
-            case "press_keys": return await PressKeys(S("keys"), Math.Clamp((int)Math.Round(D("times")), 1, 10));
+            case "press_keys":
+            {
+                var r = await PressKeys(S("keys"), Math.Clamp((int)Math.Round(D("times")), 1, 10));
+                await CapturePostActionFrameAsync($"(Screen after pressing {S("keys")})", delayMs: 180);
+                return r;
+            }
             case "power": return SchedulePower(S("action"), Math.Max(0, D("in_minutes")));
             case "cancel_power": return CancelPower();
             case "run_command": return await RunCommand(S("command"));

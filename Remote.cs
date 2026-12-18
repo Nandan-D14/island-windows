@@ -273,11 +273,61 @@ public partial class MainWindow
     static readonly HashSet<string> PhoneButtons = ["play_pause", "next_track", "previous_track", "set_volume", "mute", "set_brightness",
         "run_routine", "lock_pc", "minimize_all", "set_timer", "stop_timer", "start_focus", "stop_focus", "set_dnd"];
 
+    ulong _phoneScreenHash;
+
     async Task<JsonObject> Api(string path, JsonObject j)
     {
         switch (path)
         {
             case "/api/state": return PhoneState();
+            case "/api/screen":
+                {
+                    if (Level("screen") == Perm.Blocked) return new() { ["error"] = "Screen viewing is blocked in Controls › AI safety." };
+                    bool force = j["force"]?.GetValue<bool>() == true;
+                    ulong h = _phoneScreenHash;
+                    var jpg = await Task.Run(() => ScreenGrab.JpegIfChanged(ref h, maxWidth: 1280, quality: 58, force: force));
+                    _phoneScreenHash = h;
+                    if (jpg == null) return new() { ["changed"] = false };
+                    return new() { ["changed"] = true, ["img"] = "data:image/jpeg;base64," + Convert.ToBase64String(jpg) };
+                }
+            case "/api/tap":
+                {
+                    if (Level("control") == Perm.Blocked) return new() { ["error"] = "PC control is blocked in Controls › AI safety." };
+                    var kind = j["kind"]?.GetValue<string>() ?? "click";
+                    if (kind == "scroll")
+                    {
+                        var dir = j["dir"]?.GetValue<string>() == "up" ? "up" : "down";
+                        SendMouse(0x0800u, 0, 0, unchecked((uint)((dir == "up" ? 120 : -120) * 5)));
+                        return new() { ["ok"] = true };
+                    }
+                    if (kind == "key")
+                    {
+                        var k = j["key"]?.GetValue<string>() ?? "";
+                        if (k != "") await PressKeys(k, 1);
+                        return new() { ["ok"] = true };
+                    }
+                    if (kind == "type")
+                    {
+                        var txt = j["text"]?.GetValue<string>() ?? "";
+                        if (txt != "") TypeUnicode(txt);
+                        if (j["enter"]?.GetValue<bool>() == true) await PressKeys("enter", 1);
+                        return new() { ["ok"] = true };
+                    }
+                    double nx = j["x"]?.GetValue<double>() ?? -1;
+                    double ny = j["y"]?.GetValue<double>() ?? -1;
+                    if (nx < 0 || ny < 0) return new() { ["error"] = "bad coords" };
+                    var (px, py) = NormToPhysical(nx, ny);
+                    var block = CheckTargetPoint(px, py);
+                    if (block != null) return new() { ["error"] = block };
+                    var btn = j["button"]?.GetValue<string>() ?? "left";
+                    await GlideAndClickPhysical(px, py, btn, "Phone", snapped: false);
+                    return new() { ["ok"] = true };
+                }
+            case "/api/stop":
+                {
+                    StopAgentNow("Stopped from phone");
+                    return PhoneState();
+                }
             case "/api/do":
                 {
                     var tool = j["tool"]?.GetValue<string>() ?? "";
@@ -309,7 +359,7 @@ public partial class MainWindow
         string answer;
         string? local;
         _localGate = true;
-        try { local = await TryLocal(q); } finally { _localGate = false; }
+        try { local = await TryLocalReflexAsync(q) ?? await TryLocal(q); } finally { _localGate = false; }
         if (local != null) answer = local;
         else if (!_ai.AiEnabled) answer = "Gemini is switched off on the PC.";
         else if (_ai.Key == "") answer = "Add a Gemini key on the PC first.";
@@ -387,6 +437,15 @@ input[type=range]{width:100%;accent-color:#fff;height:28px}
 <div id="unpaired"><h1>Not paired</h1><p class="dim">On your PC open the island &rsaquo; Controls &rsaquo; Phone, and scan the QR code with this phone's camera.</p></div>
 <div id="app">
   <div class="row" style="margin-bottom:12px"><img src="/icon.png" width="30" height="30" style="border-radius:8px"><h1 id="pc">Island</h1><span class="dot" id="live"></span><span class="dim" id="bat" style="margin-left:auto"></span></div>
+  <div class="card" id="screenCard">
+    <div class="row" style="margin-bottom:8px"><span class="title" style="font-size:15px">Live PC Screen</span><button id="scrToggle" style="margin-left:auto;padding:7px 12px;font-size:13px">Watch PC</button><button id="stopAi" style="padding:7px 12px;font-size:13px;background:#ff453a33;color:#ff6b5e">Stop AI</button></div>
+    <div id="scrWrap" style="display:none">
+      <div id="scrErr" class="dim" style="display:none;color:#ff6b5e;margin-bottom:6px"></div>
+      <div style="position:relative;border-radius:14px;overflow:hidden;background:#000;touch-action:manipulation"><img id="scrImg" style="width:100%;display:block;user-select:none"></div>
+      <div class="chips" style="margin-top:8px"><button id="scUp">&#8593; Scroll</button><button id="scDn">&#8595; Scroll</button><button id="scEsc">Esc</button><button id="scRClick">Right-click: OFF</button></div>
+      <div class="inrow" style="margin-top:8px"><input id="pcType" placeholder="Type onto PC…" enterkeyhint="send"><button id="pcTypeGo">Type</button></div>
+    </div>
+  </div>
   <div class="card" id="media"><div class="dim" id="mstate">Nothing playing</div><div class="title" id="title"></div><div class="dim" id="artist"></div>
     <div class="ctl"><button class="big" data-do="previous_track">&#9198;</button><button class="big" id="pp" data-do="play_pause">&#9199;</button><button class="big" data-do="next_track">&#9197;</button></div></div>
   <div class="card">
@@ -456,7 +515,18 @@ try{const s=await api("/api/chat",{text:q});busy=false;render(s)}catch(e){busy=f
 $("send").onclick=send;$("q").onkeydown=e=>{if(e.key=="Enter")send()};
 $("allow").onclick=async()=>{try{render(await api("/api/answer",{id:lastAsk,ok:true}))}catch(e){}};
 $("deny").onclick=async()=>{try{render(await api("/api/answer",{id:lastAsk,ok:false}))}catch(e){}};
-if(!token)unpaired();else{refresh();setInterval(refresh,1500);document.addEventListener("visibilitychange",refresh)}
+let watchOn=false,rClick=false,scrBusy=false;
+async function pullScreen(force){if(!watchOn||document.hidden||scrBusy)return;scrBusy=true;try{const s=await api("/api/screen",{force:!!force});if(s&&s.error){$("scrErr").textContent=s.error;$("scrErr").style.display="block"}else{$("scrErr").style.display="none";if(s&&s.changed&&s.img)$("scrImg").src=s.img}}catch(e){}finally{scrBusy=false}}
+$("scrToggle").onclick=()=>{watchOn=!watchOn;$("scrWrap").style.display=watchOn?"block":"none";$("scrToggle").textContent=watchOn?"Hide PC":"Watch PC";if(watchOn)pullScreen(true)};
+$("stopAi").onclick=async()=>{try{render(await api("/api/stop",{}))}catch(e){}};
+$("scRClick").onclick=()=>{rClick=!rClick;$("scRClick").textContent="Right-click: "+(rClick?"ON":"OFF")};
+$("scUp").onclick=async()=>{try{await api("/api/tap",{kind:"scroll",dir:"up"});setTimeout(()=>pullScreen(true),180)}catch(e){}};
+$("scDn").onclick=async()=>{try{await api("/api/tap",{kind:"scroll",dir:"down"});setTimeout(()=>pullScreen(true),180)}catch(e){}};
+$("scEsc").onclick=async()=>{try{await api("/api/tap",{kind:"key",key:"esc"});setTimeout(()=>pullScreen(true),180)}catch(e){}};
+$("pcTypeGo").onclick=async()=>{const t=$("pcType").value;if(!t)return;$("pcType").value="";try{await api("/api/tap",{kind:"type",text:t,enter:true});setTimeout(()=>pullScreen(true),220)}catch(e){}};
+$("pcType").onkeydown=e=>{if(e.key=="Enter")$("pcTypeGo").click()};
+$("scrImg").onclick=async e=>{const r=e.target.getBoundingClientRect();const x=Math.round(((e.clientX-r.left)/r.width)*1000),y=Math.round(((e.clientY-r.top)/r.height)*1000);try{await api("/api/tap",{kind:"click",x,y,button:rClick?"right":"left"});if(rClick){rClick=false;$("scRClick").textContent="Right-click: OFF"}setTimeout(()=>pullScreen(true),200)}catch(err){}};
+if(!token)unpaired();else{refresh();setInterval(refresh,1500);setInterval(()=>pullScreen(false),450);document.addEventListener("visibilitychange",refresh)}
 </script></body></html>
 """;
 }

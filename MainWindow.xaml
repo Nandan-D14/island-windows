@@ -354,7 +354,26 @@
   </Window.Resources>
 
   <Grid>
-  <Border x:Name="Pill" CornerRadius="0,0,16,16" Width="130" Height="32" BorderThickness="1.2,0,1.2,1.2"
+  <Grid x:Name="NotchEdges" IsHitTestVisible="False" VerticalAlignment="Top"
+        HorizontalAlignment="Center" Width="{Binding ActualWidth, ElementName=Pill}"
+        Height="{Binding ActualHeight, ElementName=Pill}" Margin="{Binding Margin, ElementName=Pill}"
+        Opacity="{Binding Opacity, ElementName=Pill}" Visibility="{Binding Visibility, ElementName=Pill}">
+    <Grid.Effect>
+      <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.24"/>
+    </Grid.Effect>
+    <Border Background="{Binding Background, ElementName=Pill}" CornerRadius="{Binding CornerRadius, ElementName=Pill}"/>
+    <Grid Width="18" HorizontalAlignment="Left" Margin="-18,0,0,0"
+          Clip="M0,0 C11,0 18,7 18,18 L18,0 Z" Background="{Binding Background, ElementName=Pill}">
+      <Border Background="{Binding Background, ElementName=Tint}"/>
+      <Border Background="{Binding Background, ElementName=Sheen}" Visibility="{Binding Visibility, ElementName=Sheen}"/>
+    </Grid>
+    <Grid Width="18" HorizontalAlignment="Right" Margin="0,0,-18,0"
+          Clip="M18,0 C7,0 0,7 0,18 L0,0 Z" Background="{Binding Background, ElementName=Pill}">
+      <Border Background="{Binding Background, ElementName=Tint}"/>
+      <Border Background="{Binding Background, ElementName=Sheen}" Visibility="{Binding Visibility, ElementName=Sheen}"/>
+    </Grid>
+  </Grid>
+  <Border x:Name="Pill" CornerRadius="0,0,16,16" Width="130" Height="32" BorderThickness="0"
           VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0"
           ClipToBounds="True" MouseEnter="OnEnter" MouseLeave="OnLeave"
           AllowDrop="True" DragEnter="OnDragEnter" Drop="OnDrop">
@@ -505,7 +524,9 @@
           <TextBlock x:Name="AskWhy" FontSize="11" Foreground="#C8FFFFFF" TextWrapping="Wrap" MaxHeight="30" TextTrimming="CharacterEllipsis"/>
           <!-- exact terminal command being approved -->
           <Border x:Name="AskCmdBox" Background="#40000000" CornerRadius="8" Padding="8,4" Margin="0,5,0,0" Visibility="Collapsed">
-            <TextBlock x:Name="AskCmd" FontFamily="Cascadia Mono, Consolas" FontSize="11" Foreground="#FFE08A" TextWrapping="Wrap" MaxHeight="44" TextTrimming="CharacterEllipsis"/>
+            <ScrollViewer x:Name="AskScroll" MaxHeight="44" VerticalScrollBarVisibility="Auto">
+              <TextBlock x:Name="AskCmd" FontFamily="Cascadia Mono, Consolas" FontSize="11" Foreground="#FFE08A" TextWrapping="Wrap"/>
+            </ScrollViewer>
           </Border>
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -940,6 +961,7 @@
                         <TextBlock x:Name="LicStatusText" Style="{StaticResource Label}" Text="Free (BYOK)"/>
                       </StackPanel>
                       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button x:Name="LicBuyBtn" Style="{StaticResource Link}" Content="Get Pro" Margin="0,0,10,0" Click="OnBuyPro"/>
                         <TextBlock x:Name="LicDeviceIdText" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <Button Style="{StaticResource Link}" Content="Copy ID" Click="OnCopyDeviceId"/>
                       </StackPanel>
@@ -1183,19 +1205,33 @@
           <!-- Assistant -->
           <Grid x:Name="PageAi" Visibility="Collapsed">
             <Grid x:Name="AiMain">
-              <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-              <ScrollViewer x:Name="AiScroll" VerticalScrollBarVisibility="Auto">
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <WrapPanel HorizontalAlignment="Center" Margin="0,2,0,10">
+                <Button Style="{StaticResource Chip}" Tag="screen" ToolTip="Select a region and describe the tool to build with AI (Ctrl+Shift+W)" Click="OnDeskTool">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE722;" Foreground="#FF70E7CF" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBlock Text="Screen to widget"/>
+                  </StackPanel>
+                </Button>
+                <Button Style="{StaticResource Chip}" Content="Set up widgets" Foreground="#93EDD7" ToolTip="Choose your widgets and where to show them" Click="OnSetupWidgets"/>
+                <Button Style="{StaticResource Chip}" Tag="force lab" Content="Force lab" ToolTip="Change the pull and see when a block starts moving" Click="OnDeskTool"/>
+                <Button Style="{StaticResource Chip}" Tag="calculator" Content="Calculator" Click="OnDeskTool"/>
+                <Button Style="{StaticResource Chip}" Tag="weather" Content="Forecast" ToolTip="Five days of weather using your approximate location" Click="OnDeskTool"/>
+                <Button Style="{StaticResource Chip}" Tag="news" Content="Headlines" ToolTip="Read BBC world headlines" Click="OnDeskTool"/>
+              </WrapPanel>
+              <ScrollViewer Grid.Row="1" x:Name="AiScroll" VerticalScrollBarVisibility="Auto">
                 <StackPanel x:Name="AiChat"/>
               </ScrollViewer>
-              <Grid Grid.Row="1" Margin="0,6,0,0">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <TextBox x:Name="AiInput" Style="{StaticResource Input}" Tag="Ask anything…  (double-tap Alt to talk)"
+              <Grid Grid.Row="2" Margin="0,6,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBox x:Name="AiInput" Style="{StaticResource Input}" Tag="Ask a question or describe a widget…"
                          PreviewMouseDown="OnInputMouseDown" KeyDown="OnAiKey"/>
-                <Button x:Name="CanvasBtn" Grid.Column="1" Style="{StaticResource Ctl}" FontSize="15" Content="&#xEE56;" ToolTip="Screen canvas (Ctrl+Shift+D)" Click="OnCanvasToggle"/>
-                <Button x:Name="ScreenBtn" Grid.Column="2" Style="{StaticResource Ctl}" FontSize="15" Content="&#xE7F4;" Click="OnScreenShare"/>
-                <Button x:Name="MicBtn" Grid.Column="3" Style="{StaticResource Ctl}" FontSize="16" Content="&#xE720;" Click="OnMic"/>
-                <Button Grid.Column="4" Style="{StaticResource Ctl}" FontSize="14" Content="&#xE8D7;" Click="OnAiSetupToggle"/>
-                <Button x:Name="PopBtn" Grid.Column="5" Style="{StaticResource Ctl}" FontSize="13" Content="&#xE8A7;" Click="OnChatPop"/>
+                <Button x:Name="AutoCanvasBtn" Grid.Column="1" Style="{StaticResource Ctl}" FontSize="14" Content="&#xE945;" ToolTip="Auto Canvas Explainer (ON)" Click="OnAutoCanvasToggle"/>
+                <Button x:Name="CanvasBtn" Grid.Column="2" Style="{StaticResource Ctl}" FontSize="15" Content="&#xEE56;" ToolTip="Screen canvas (Ctrl+Shift+D)" Click="OnCanvasToggle"/>
+                <Button x:Name="ScreenBtn" Grid.Column="3" Style="{StaticResource Ctl}" FontSize="15" Content="&#xE7F4;" Click="OnScreenShare"/>
+                <Button x:Name="MicBtn" Grid.Column="4" Style="{StaticResource Ctl}" FontSize="16" Content="&#xE720;" Click="OnMic"/>
+                <Button Grid.Column="5" Style="{StaticResource Ctl}" FontSize="14" Content="&#xE8D7;" Click="OnAiSetupToggle"/>
+                <Button x:Name="PopBtn" Grid.Column="6" Style="{StaticResource Ctl}" FontSize="13" Content="&#xE8A7;" Click="OnChatPop"/>
               </Grid>
             </Grid>
             <!-- shown while the chat lives in its own window -->

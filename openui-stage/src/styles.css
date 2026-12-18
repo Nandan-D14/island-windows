@@ -1,0 +1,1088 @@
+@import "tailwindcss";
+
+* {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent !important;
+  color: #f8fafc;
+  overflow: hidden;
+  font-family: "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ===== Single Clean Rounded Black Glass Card Root (28px, ZERO Double Corners) ===== */
+.widget-stage-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 28px;
+  overflow: hidden;
+  background: transparent;
+  animation: cardMount 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Subtle natural desktop backdrop — instant swap, zero flicker */
+.desktop-backdrop-img {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
+}
+
+.widget-shell {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  border-radius: 28px;
+  overflow: hidden;
+  background: rgba(16, 17, 20, 0.85);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.11);
+  transition: color 0.22s ease;
+}
+
+/* Matte dark header bar — clean, zero glossy glare */
+.widget-top-bar {
+  position: relative;
+  z-index: 35;
+  flex-shrink: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 18px 0 22px;
+  cursor: grab;
+  user-select: none;
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.widget-top-bar:active {
+  cursor: grabbing;
+}
+
+.widget-top-bar.collapsed-bar {
+  height: 48px;
+  border-bottom: none;
+}
+
+.theme-ice .widget-top-bar {
+  background: rgba(255, 255, 255, 0.35);
+  border-bottom-color: rgba(15, 23, 42, 0.08);
+}
+
+.handle-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.drag-pill {
+  width: 24px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.34);
+  flex-shrink: 0;
+  transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), background 0.2s ease;
+}
+
+.theme-ice .drag-pill {
+  background: rgba(15, 23, 42, 0.26);
+}
+
+.widget-top-bar:hover .drag-pill {
+  width: 32px;
+  background: rgba(255, 255, 255, 0.62);
+}
+
+.handle-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.90);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theme-ice .handle-title {
+  color: #0f172a;
+}
+
+.stream-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.22);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.stream-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.85);
+  animation: pulseGlow 1.35s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+/* Clean compact top-right icon actions */
+.hover-glass-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  opacity: 0.42;
+  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.widget-shell:hover .hover-glass-bar,
+.hover-glass-bar.pinned-vis {
+  opacity: 1;
+}
+
+.bar-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bar-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.bar-icon-btn:active {
+  transform: scale(0.9);
+}
+
+.bar-icon-btn.danger:hover {
+  background: rgba(239, 68, 68, 0.72);
+  border-color: rgba(248, 113, 113, 0.5);
+  color: #ffffff;
+}
+
+.theme-ice .bar-icon-btn:hover {
+  background: rgba(15, 23, 42, 0.08);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+/* ===== Single Unified Body (generous outer container padding, zero edge clipping) ===== */
+.widget-body {
+  position: relative;
+  z-index: 3;
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 22px 24px 24px 24px;
+  scroll-behavior: smooth;
+  animation: glassReveal 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.theme-ice .widget-body {
+  text-shadow: none;
+}
+
+.widget-body.pure-widget {
+  padding: 10px 12px 12px 12px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.widget-body::-webkit-scrollbar {
+  width: 4px;
+}
+
+.widget-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.theme-ice .widget-body::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.18);
+}
+
+/* ZERO nested boxes inside boxes: OpenUI Cards & Tab panels sit directly on the single Liquid Glass widget! */
+.widget-body [class*="openui-card"],
+.widget-body [class*="Card"]:not([class*="OverviewCardItem"]):not([class*="overview-card-item"]) {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+}
+
+.widget-body [class*="OverviewCardItem"],
+.widget-body [class*="overview-card-item"] {
+  background: rgba(255, 255, 255, 0.045) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  border-radius: 16px !important;
+  padding: 12px 14px !important;
+  box-shadow: none !important;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease, border-color 0.18s ease !important;
+}
+
+.widget-body [class*="OverviewCardItem"]:hover,
+.widget-body [class*="overview-card-item"]:hover {
+  background: rgba(255, 255, 255, 0.075) !important;
+  border-color: rgba(255, 255, 255, 0.15) !important;
+  transform: translateY(-1px);
+}
+
+.theme-ice .widget-body [class*="OverviewCardItem"],
+.theme-ice .widget-body [class*="overview-card-item"] {
+  background: rgba(255, 255, 255, 0.52) !important;
+  border-color: rgba(15, 23, 42, 0.09) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8) !important;
+}
+
+.widget-body table {
+  font-variant-numeric: tabular-nums;
+}
+
+.widget-body img {
+  border-radius: 16px;
+  max-height: 320px;
+  object-fit: contain;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+/* ===== Seamless Full-Bleed Creative Surfaces (NO nested frame!) ===== */
+.unified-canvas-wrap {
+  width: 100%;
+  background: transparent;
+}
+
+.interactive-frame {
+  width: 100%;
+  border: none;
+  display: block;
+  background: transparent !important;
+}
+
+.unified-svg-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.svg-stage {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 8px;
+  background: transparent;
+  overflow: hidden;
+}
+
+.svg-stage svg {
+  width: 100%;
+  max-width: 100%;
+  max-height: 360px;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.svg-caption {
+  font-size: 11px;
+  opacity: 0.72;
+  text-align: center;
+}
+
+.unified-snippet {
+  width: 100%;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.snippet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.snippet-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.snippet-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.snippet-tag {
+  font-size: 10px;
+  opacity: 0.65;
+}
+
+.copy-snippet-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.26);
+  color: #e0f2fe;
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ===== Liquid Glass Context Menu ===== */
+.ctx-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.ctx-glass-menu {
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  z-index: 65;
+  transform-origin: top left;
+  animation: menuPop 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7.5px 11px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.16s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ctx-item:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.ctx-item:active {
+  transform: scale(0.97);
+}
+
+.theme-ice .ctx-item:hover {
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.ctx-item.danger:hover {
+  background: rgba(239, 68, 68, 0.72);
+  color: #ffffff;
+}
+
+.ctx-sep {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.16);
+  margin: 4px 8px;
+}
+
+.ctx-themes {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px 6px 10px;
+}
+
+.theme-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.theme-swatch:hover {
+  transform: scale(1.16);
+}
+
+.theme-swatch.active {
+  border-color: #ffffff;
+  transform: scale(1.14);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.75);
+}
+
+/* ===== Saved Library Drawer & Toast ===== */
+.library-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.26);
+  backdrop-filter: blur(6px);
+  z-index: 45;
+  display: flex;
+  justify-content: flex-end;
+  animation: fadeIn 0.22s ease both;
+}
+
+.library-drawer {
+  width: min(300px, 88%);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  animation: drawerSlideIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.library-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.library-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.library-item {
+  padding: 11px 13px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  cursor: pointer;
+  transition: background 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.18s ease;
+}
+
+.library-open { display: grid; text-align: left; width: 100%; gap: 3px; overflow-wrap: anywhere; cursor: pointer; }
+.library-open:has(svg) { grid-template-columns: 64px minmax(0, 1fr); column-gap: 10px; align-items: center; }
+.library-open small { opacity: .72; }
+.library-action { background: #ffffff18; padding: 5px 9px; border-radius: 12px; cursor: pointer; font-size: 12px; }
+.library-action:hover { background: #ffffff32; }
+.library-item form { display: flex; gap: 4px; }
+.library-item input { width: 100%; min-width: 0; background: #ffffff16; border-radius: 8px; padding: 6px; }
+.library-item:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.24);
+  transform: translateY(-1px);
+}
+
+.library-item:active {
+  transform: scale(0.985);
+}
+
+.glass-toast {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7px 16px;
+  border-radius: 999px;
+  background: rgba(28, 28, 32, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32), inset 0 0.75px 0 rgba(255, 255, 255, 0.35);
+  backdrop-filter: blur(18px) saturate(160%);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  z-index: 70;
+  animation: toastPop 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.err-banner {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(248, 113, 113, 0.42);
+  color: #fecaca;
+  font-size: 12px;
+}
+
+.code-view {
+  margin: 0;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #bae6fd;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.loading-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px 2px;
+}
+
+.loading-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.loading-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  opacity: 0.76;
+}
+
+.skeleton {
+  height: 16px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.05) 20%, rgba(255, 255, 255, 0.16) 50%, rgba(255, 255, 255, 0.05) 80%);
+  background-size: 220% 100%;
+  animation: shimmer 1.4s infinite cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.theme-ice .skeleton {
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.05) 20%, rgba(15, 23, 42, 0.12) 50%, rgba(15, 23, 42, 0.05) 80%);
+  background-size: 220% 100%;
+}
+
+@keyframes shimmer { 0% { background-position: 220% 0; } 100% { background-position: -220% 0; } }
+@keyframes pulseGlow { 0%, 100% { opacity: 0.55; transform: scale(0.9); } 50% { opacity: 1; transform: scale(1.15); } }
+@keyframes cardMount { from { opacity: 0; transform: translateY(8px) scale(0.965); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes glassReveal { from { opacity: 0; transform: translateY(6px) scale(0.988); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes drawerSlideIn { from { opacity: 0.4; transform: translateX(100%); } to { opacity: 1; transform: translateX(0); } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes menuPop { from { opacity: 0; transform: translateY(-4px) scale(0.93); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes toastPop { from { opacity: 0; transform: translate(-50%, 10px) scale(0.92); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .widget-stage-root, .widget-body, .ctx-glass-menu, .library-drawer, .glass-toast, .skeleton, .stream-dot {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ============================================================================
+   NATIVE APPLE macOS TAHOE LIQUID GLASS WIDGET PRIMITIVES (ZERO AI SLOP!)
+   ============================================================================ */
+.aw-root {
+  width: 100%;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  user-select: none;
+}
+
+.aw-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aw-row-gap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.aw-label {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  opacity: 0.92;
+}
+
+.aw-muted-mono {
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.62;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 1. Piano Synth Widget ---- */
+.aw-piano-keys {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  height: 114px;
+}
+
+.aw-wkey {
+  flex: 1;
+  height: 100%;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.08) 100%);
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  padding-bottom: 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 4px 12px rgba(0, 0, 0, 0.14);
+  transition: transform 0.1s cubic-bezier(0.22, 1, 0.36, 1), background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.aw-wkey:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0.14) 100%);
+}
+
+.aw-wkey.is-hit {
+  transform: translateY(3px) scale(0.96);
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.62) 0%, rgba(255, 255, 255, 0.25) 100%);
+  border-color: rgba(186, 230, 253, 0.9);
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.45);
+}
+
+.aw-wkey kbd {
+  font-size: 8.5px;
+  opacity: 0.48;
+  font-family: inherit;
+  margin-top: 1px;
+}
+
+.aw-bkey {
+  position: absolute;
+  top: 0;
+  width: 28px;
+  height: 64px;
+  border-radius: 0 0 10px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.78);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 8.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 5px;
+  cursor: pointer;
+  z-index: 4;
+  backdrop-filter: blur(12px);
+  transition: transform 0.1s ease, background 0.12s ease;
+}
+
+.aw-bkey.is-hit {
+  transform: translateY(2px) scale(0.95);
+  background: rgba(56, 189, 248, 0.86);
+  color: #ffffff;
+}
+
+/* ---- 2. Drum Machine Widget ---- */
+.aw-drum-grid {
+  display: grid;
+  grid-template-columns: 44px repeat(8, 1fr);
+  gap: 5px;
+  align-items: center;
+}
+
+.aw-track-lbl {
+  font-size: 10.5px;
+  font-weight: 600;
+  opacity: 0.72;
+}
+
+.aw-pad {
+  height: 26px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.07);
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.aw-pad:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.aw-pad.is-on {
+  border-color: rgba(255, 255, 255, 0.4);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.aw-pad.is-step {
+  transform: scale(1.09);
+  border-color: #ffffff;
+}
+
+.aw-slider-wrap {
+  padding-top: 2px;
+}
+
+/* ---- 3. Live Spectrum & WAV Deck ---- */
+.aw-viz-canvas {
+  width: 100%;
+  height: 68px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+/* ---- 4. macOS Tahoe Clock Widget ---- */
+.aw-clock-digital {
+  padding: 18px 20px;
+  gap: 2px;
+  justify-content: center;
+}
+
+.aw-clock-time {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 48px;
+  font-weight: 300;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.aw-clock-time small {
+  font-size: 18px;
+  font-weight: 500;
+  opacity: 0.72;
+}
+
+.aw-clock-sub {
+  font-size: 13px;
+  font-weight: 500;
+  opacity: 0.68;
+  margin-top: 4px;
+}
+
+.aw-clock-analog {
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  gap: 4px;
+}
+
+.aw-dial-svg {
+  width: 164px;
+  height: 164px;
+  display: block;
+}
+
+.aw-clock-city {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  opacity: 0.7;
+}
+
+/* ---- 5. macOS Focus Ring Widget ---- */
+.aw-focus {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  gap: 18px;
+}
+
+.aw-focus-ring-wrap {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  flex-shrink: 0;
+}
+
+.aw-focus-svg {
+  width: 100%;
+  height: 100%;
+}
+
+.aw-focus-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aw-focus-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.aw-focus-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  opacity: 0.65;
+}
+
+.aw-focus-digits {
+  font-size: 38px;
+  font-weight: 300;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 6. macOS Glass Calculator Widget ---- */
+.aw-calc {
+  padding: 12px;
+  gap: 10px;
+}
+
+.aw-calc-disp {
+  padding: 6px 8px 2px 8px;
+  text-align: right;
+}
+
+.aw-calc-expr {
+  font-size: 12px;
+  opacity: 0.56;
+  min-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.aw-calc-val {
+  font-size: 36px;
+  font-weight: 300;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.aw-calc-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.aw-calc-btn {
+  height: 40px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.09);
+  color: inherit;
+  font-size: 16px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.12s ease;
+}
+
+.aw-calc-btn:hover {
+  background: rgba(255, 255, 255, 0.19);
+}
+
+.aw-calc-btn:active {
+  transform: scale(0.93);
+}
+
+.aw-calc-btn.is-op {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.28);
+  font-weight: 600;
+}
+
+/* ---- 7. macOS Tahoe Reminders Widget ---- */
+.aw-reminders {
+  padding: 16px 18px;
+  gap: 10px;
+}
+
+.aw-rem-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.aw-rem-count {
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.aw-rem-title {
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.72;
+  margin-top: 2px;
+}
+
+.aw-rem-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aw-rem-row {
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+  transition: opacity 0.2s ease;
+}
+
+.aw-rem-row:last-child {
+  border-bottom: none;
+}
+
+.aw-rem-row.is-done {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+/* ---- 8. Apple Metric / Weather / Stock Tile ---- */
+.aw-metric {
+  padding: 16px 18px;
+  gap: 4px;
+}
+
+.aw-delta {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.aw-metric-hero {
+  font-size: 44px;
+  font-weight: 300;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+
+.aw-metric-sub {
+  font-size: 12px;
+  opacity: 0.68;
+}
+
+.aw-spark {
+  width: 100%;
+  height: 46px;
+  margin-top: 4px;
+}
+
+.aw-metric-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.aw-metric-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.aw-metric-row span {
+  opacity: 0.68;
+}
+
+/* ---- 9. iOS 26 / macOS Tahoe Control Center Widget ---- */
+.aw-controls {
+  padding: 16px 18px;
+  gap: 12px;
+}
+
+.aw-ctrl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.aw-ctrl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.aw-ctrl-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+/* ---- 10. Procedural Groove & 500-Series DSP FX Rack ---- */
+.aw-bar-dots {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.aw-bar-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.22);
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.aw-bar-dot.is-active {
+  background: #34d399;
+  transform: scale(1.35);
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.75);
+}
+
+.aw-fx-switches {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}

@@ -25,6 +25,33 @@
 
 ---
 
+## Answer without speaking
+
+When Gemini needs a choice or a missing detail, it can open a compact question panel. Choose one option, select several, or type a custom answer. **Send answer** shares the answer with Gemini. **Esc** or **Cancel** dismisses it without sharing your selection. To try the local version, open **Set up widgets** in the assistant.
+
+## Burn the Chat · Windows widgets
+
+Open the assistant and choose **Force lab**. Lower the pull from 80 N to 30 N. The arrows shrink and the block stays at rest. Choose **Show the math** to see why. Use **Focus this widget** to hide other widgets temporarily. Click it again to restore them.
+
+**Build this checkout for the new widgets.** The older public release linked below predates this work. See [build instructions](#-building-from-source), the [one-minute demo](DEMO-GUIDE.md), [architecture](ARCHITECTURE.md) and [test record](PROGRESS.md).
+
+| Try in Island | What to do |
+| --- | --- |
+| **Set up widgets** or `/demo input` | Pick multiple tools, type a city if you chose Forecast, then choose Desktop only or Float above apps. Cancel exits without applying changes. |
+| `force lab` or `calculator` | Open an interactive tool locally without an AI call. |
+| `weather in Bengaluru` or `news` | Pick a forecast day or open an article. Uses Open-Meteo or BBC World online. A forecast without a city uses approximate location. |
+| `Ctrl+Shift+W` or `/screen` | Drag a region, adjust its lower-right corner and check the preview. Enter sends the selection to Gemini. Esc cancels. |
+| `/demo graph` | Edit an equation, move the amplitude slider and click a point. Press Escape on the plot to clear it. |
+| `/demo study` | Start the timer, complete a task and answer a quiz question. Send a missed question back to the task list. |
+| `/demo focus` | Choose rain, surf or wind. Enable **Sync timer** to start and pause the ambience with a focus session. |
+| `/demo analytics` | Load a CSV, TSV or XLSX, choose axes and export the filtered rows as CSV or JSON. |
+| `/demo color`, `/demo travel`, `/demo system` | Save a palette, adjust a trip budget or inspect local Windows measurements. |
+| `/demo groove` | Start the sequencer, adjust live effects and export a WAV. |
+
+The demo commands use local examples. They work without AI credentials. For a live image use a Gemini key in Island settings. Text widgets support the existing Gemini and Nebius configuration. The native process can opt into OpenUI Gateway with `ISLAND_OPENUI_GATEWAY_MODEL` and `THESYS_API_KEY` in its environment. Leave the model variable unset to use the default providers. No provider credential belongs in the renderer or a widget export.
+
+Use **Ctrl+S** for the current widget, **Ctrl+Shift+S** for its workspace and **Ctrl+E** to request an edit. **Ctrl+Z** and **Ctrl+Y** undo and redo widget edits. Type `open library` to reopen, rename, export or import a saved layout. Use **⋯ → Pin to desktop** or type `pin widget` to save the current widget and restore it when Island starts. It hides while an app has focus. Press **Win+D** to view the desktop. Choose **⋯ → Float above apps** or type `unpin widget` to stop restoring it. **Save Widget** alone stores a library copy. Saved layouts may contain personal data. Review exported files before sharing.
+
 ## 🚀 Quick Download & Try It
 
 Get up and running in under a minute — no complicated installer required!
@@ -118,10 +145,39 @@ cd island-windows
 ```
 
 ### 2. Restore and Build
-```bash
+
+The Windows app embeds the OpenUI desktop widget bundle. Build the bundle before compiling Island.
+
+```powershell
+npm --prefix openui-stage ci
+openui-stage/node_modules/.bin/tsc.cmd --noEmit -p openui-stage/tsconfig.json
+npm --prefix openui-stage run build
 dotnet restore
 dotnet build -c Release
 ```
+
+The Release executable is `bin/Release/net9.0-windows10.0.19041.0/Island.exe`. Keep the files beside it. Windows needs the .NET 9 Desktop Runtime and WebView2 Runtime.
+
+### Offline verification
+
+Use Windows, PowerShell 7, Microsoft Edge and Playwright. After building, run these from the repository root with Playwright on the Node module path.
+
+```powershell
+node openui-stage/scripts/verify-island.cjs
+pwsh -NoProfile -File openui-stage/scripts/native-smoke.ps1
+```
+
+The browser suite serves the compiled bundle on loopback, simulates host messages and writes images to `artifacts/verify`. The Windows smoke test compiles the production WebView2 window and library store with a separate test profile and a disabled desktop backdrop. It never starts the main assistant.
+
+### Try the OpenUI groove studio
+
+Run `dotnet run -c Release` and open Island's AI chat. Enter `/demo groove` to try the bundled groove and effects rack without a model key. Press Play, adjust the filter or toggle bypass in the separate rack, then slide to export a WAV to Downloads.
+
+To try live generation, configure your Gemini key in Island's AI setup and enter “Make a four-bar lo-fi loop at 94 BPM with Rhodes chords, soft drums, and a separate live effects rack.” The model sends OpenUI Lang to the renderer in each desktop window. The groove synthesizes the loop locally and the rack applies effects while it plays.
+
+### Package the tested Release build
+
+Run `pwsh -NoProfile -File openui-stage/scripts/package-release.ps1` to create `artifacts/Island-OpenUI-Windows.zip`. The script publishes a single-file installer and verifies its archive entry with SHA-256. Extract the ZIP and open Island.exe.
 
 ### 3. Publish Single-File Executable
 ```bash

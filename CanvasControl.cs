@@ -14,8 +14,10 @@ public partial class MainWindow
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     const int CanvasHotkeyId = 0x4953; // "IS"
+    const int ScreenToWidgetHotkeyId = 0x4954; // "IT"
     const uint MOD_CONTROL = 0x0002, MOD_SHIFT = 0x0004, MOD_NOREPEAT = 0x4000;
     const uint VK_D = 0x44;
+    const uint VK_W = 0x57;
 
     CanvasOverlayWindow? _canvasWin;
     CanvasToolbarWindow? _canvasBar;
@@ -29,8 +31,11 @@ public partial class MainWindow
         if (_hwnd != IntPtr.Zero)
         {
             RegisterHotKey(_hwnd, CanvasHotkeyId, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_D);
+            RegisterHotKey(_hwnd, ScreenToWidgetHotkeyId, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_W);
             HwndSource.FromHwnd(_hwnd)?.AddHook(CanvasWndProc);
         }
+        Dispatcher.BeginInvoke(() => _ = RestorePinnedWidgetsAsync());
+        InitAgentGuard();
         Closed += (_, _) => DisposeCanvas();
     }
 
@@ -39,17 +44,29 @@ public partial class MainWindow
         if (_hwnd != IntPtr.Zero)
         {
             try { UnregisterHotKey(_hwnd, CanvasHotkeyId); } catch { }
+            try { UnregisterHotKey(_hwnd, ScreenToWidgetHotkeyId); } catch { }
         }
         StopCloudAgent(silent: true, resetSandbox: false);
+        DisposeAgentGuard();
         CloseCanvas();
+        CloseOpenUiStage();
     }
 
     IntPtr CanvasWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == 0x0312 /*WM_HOTKEY*/ && wParam.ToInt32() == CanvasHotkeyId)
+        if (msg == 0x0312 /*WM_HOTKEY*/)
         {
-            Dispatcher.BeginInvoke(ToggleCanvasDraw);
-            handled = true;
+            int id = wParam.ToInt32();
+            if (id == CanvasHotkeyId)
+            {
+                Dispatcher.BeginInvoke(ToggleCanvasDraw);
+                handled = true;
+            }
+            else if (id == ScreenToWidgetHotkeyId)
+            {
+                Dispatcher.BeginInvoke(StartScreenToWidget);
+                handled = true;
+            }
         }
         return IntPtr.Zero;
     }

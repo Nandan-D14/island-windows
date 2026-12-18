@@ -34,10 +34,30 @@ public partial class MainWindow
     }
 
     // cheap: a handful of Win32 calls, run on focus change + once per second (catches maximize/restore)
+    bool _desktopVisible;
+
+    void UpdateDesktopWidgets(IntPtr fg)
+    {
+        if (fg == IntPtr.Zero || fg == _hwnd || _question?.IsActive == true) return;
+        // A click on a widget must not hide it. Keep the previous context while
+        // a floating widget is focused, including when it gets pinned.
+        if (!_openUiWidgets.Any(w => w.IsForegroundHandle(fg)))
+        {
+            var name = new StringBuilder(64);
+            if (GetClassName(fg, name, name.Capacity) == 0) return;
+            var kind = name.ToString();
+            if (kind is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return;
+            _desktopVisible = kind is "Progman" or "WorkerW";
+        }
+        foreach (var widget in _openUiWidgets.ToArray())
+            widget.SetDesktopVisible(_desktopVisible);
+    }
+
     void CheckCovered()
     {
         bool covered = false;
         var fg = GetForegroundWindow();
+        UpdateDesktopWidgets(fg);
         if (fg != IntPtr.Zero && fg != _hwnd && IsWindowVisible(fg))
         {
             var cls = new StringBuilder(64);

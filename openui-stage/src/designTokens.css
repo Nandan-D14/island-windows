@@ -1,0 +1,184 @@
+/* ==========================================================================
+   Island Design Tokens — Unified Liquid Glass + Windows 11 Fluent System
+   Supports dark & light desktops, high DPI, tabular numerals, reduced motion.
+   ========================================================================== */
+
+:root {
+  /* Typography */
+  --island-font-sans: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --island-font-mono: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+
+  /* Radii (continuous squircle-inspired hierarchy) */
+  --island-radius-shell: 28px;
+  --island-radius-card: 20px;
+  --island-radius-ctrl: 14px;
+  --island-radius-sm: 10px;
+  --island-radius-pill: 999px;
+
+  /* Spacing scale */
+  --island-space-1: 4px;
+  --island-space-2: 8px;
+  --island-space-3: 12px;
+  --island-space-4: 16px;
+  --island-space-5: 20px;
+
+  /* Semantic accents (zero purple/indigo) */
+  --island-sky: #38bdf8;
+  --island-emerald: #34d399;
+  --island-amber: #fbbf24;
+  --island-rose: #fb7185;
+  --island-white: #f4f4f5;
+
+  /* Dark glass material defaults */
+  --island-fg: rgba(255, 255, 255, 0.96);
+  --island-fg-muted: rgba(255, 255, 255, 0.66);
+  --island-fg-subtle: rgba(255, 255, 255, 0.42);
+  --island-surface: rgba(255, 255, 255, 0.08);
+  --island-surface-hover: rgba(255, 255, 255, 0.14);
+  --island-surface-active: rgba(255, 255, 255, 0.22);
+  --island-border: rgba(255, 255, 255, 0.16);
+  --island-border-strong: rgba(255, 255, 255, 0.28);
+  --island-shadow-elev: 0 18px 46px rgba(0, 0, 0, 0.42), 0 2px 10px rgba(0, 0, 0, 0.24);
+
+  /* Motion */
+  --island-spring: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --island-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --island-dur-fast: 140ms;
+  --island-dur-med: 240ms;
+  --island-dur-morph: 320ms;
+}
+
+/* Light desktop adaptation (ice theme) */
+.theme-ice {
+  --island-fg: rgba(15, 23, 42, 0.94);
+  --island-fg-muted: rgba(15, 23, 42, 0.64);
+  --island-fg-subtle: rgba(15, 23, 42, 0.42);
+  --island-surface: rgba(15, 23, 42, 0.06);
+  --island-surface-hover: rgba(15, 23, 42, 0.11);
+  --island-surface-active: rgba(15, 23, 42, 0.17);
+  --island-border: rgba(15, 23, 42, 0.14);
+  --island-border-strong: rgba(15, 23, 42, 0.26);
+}
+
+/* Tabular figures for all live numbers, timers, clocks, charts */
+.island-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hover/focus contextual toolbar & inline AI morph bar */
+.widget-shell.is-pinned {
+  box-shadow: 0 0 0 1.5px rgba(56, 189, 248, 0.48), var(--island-shadow-elev);
+}
+
+.hover-glass-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px;
+  border-radius: var(--island-radius-pill);
+  background: rgba(12, 14, 18, 0.56);
+  border: 1px solid var(--island-border);
+  backdrop-filter: blur(12px);
+  opacity: 0;
+  transform: translateY(-2px);
+  pointer-events: none;
+  transition: opacity var(--island-dur-fast) var(--island-ease), transform var(--island-dur-fast) var(--island-ease);
+}
+
+.theme-ice .hover-glass-bar {
+  background: rgba(248, 250, 252, 0.78);
+}
+
+.widget-shell:hover .hover-glass-bar,
+.widget-shell:focus-within .hover-glass-bar,
+.hover-glass-bar.pinned-vis {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.bar-icon-btn.is-active {
+  color: var(--island-sky);
+  background: rgba(56, 189, 248, 0.18);
+}
+
+/* Inline AI Morph Bar */
+.morph-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 12px 8px;
+  padding: 6px 8px 6px 12px;
+  border-radius: var(--island-radius-pill);
+  background: rgba(10, 14, 20, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  backdrop-filter: blur(16px);
+  animation: islandPopIn var(--island-dur-med) var(--island-spring);
+}
+
+.theme-ice .morph-bar {
+  background: rgba(255, 255, 255, 0.86);
+}
+
+.morph-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: inherit;
+  font-family: var(--island-font-sans);
+  font-size: 12.5px;
+}
+
+.morph-input::placeholder {
+  color: var(--island-fg-subtle);
+}
+
+.morph-send {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: var(--island-radius-pill);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: rgba(56, 189, 248, 0.22);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background var(--island-dur-fast) var(--island-ease), transform var(--island-dur-fast) var(--island-ease);
+}
+
+.theme-ice .morph-send {
+  color: #0f172a;
+}
+
+.morph-send:hover {
+  background: rgba(56, 189, 248, 0.36);
+}
+
+.morph-send:active {
+  transform: scale(0.96);
+}
+
+@keyframes islandPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

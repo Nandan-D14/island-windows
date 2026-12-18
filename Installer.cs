@@ -32,6 +32,15 @@ public partial class App
         if (IsInstalledCopy) { Task.Run(Register); return false; } // keep the Apps entry's version current
         if (IsDevBuild || args.Contains("--portable") || Me == "") return false;
 
+        // The installer copies only the executable. A build with a managed DLL
+        // beside the launcher can run here, but cannot be installed as one file.
+        if (!string.IsNullOrEmpty(typeof(App).Assembly.Location))
+        {
+            if (!args.Contains("--update")) return false;
+            MessageBox.Show("Use the bundled Island installer to update your installation.", "Island");
+            return true;
+        }
+
         if (!args.Contains("--update"))
         {
             string? have = File.Exists(InstalledExe) ? FileVersionInfo.GetVersionInfo(InstalledExe).ProductVersion : null;

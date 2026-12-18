@@ -138,13 +138,19 @@ static class Stats
 
     static long _idle, _total, _rx, _tx;
     static DateTime _netAt;
+    static long _cpuAt;
+    static int _lastCpu;
+    static (double down, double up) _lastNet;
 
     public static int Cpu()
     {
-        GetSystemTimes(out var idle, out var k, out var u);
+        long now = Environment.TickCount64;
+        if (_cpuAt != 0 && now - _cpuAt < 450) return _lastCpu;
+        if (!GetSystemTimes(out var idle, out var k, out var u)) return _lastCpu;
+        _cpuAt = now;
         long total = k + u, dIdle = idle - _idle, dTotal = total - _total;
         _idle = idle; _total = total;
-        return dTotal <= 0 ? 0 : (int)Math.Clamp(100 - dIdle * 100 / dTotal, 0, 100);
+        return _lastCpu = dTotal <= 0 ? _lastCpu : (int)Math.Clamp(100 - dIdle * 100 / dTotal, 0, 100);
     }
 
     public static (int load, double usedGb, double totalGb) Ram()
@@ -156,16 +162,18 @@ static class Stats
 
     public static (double down, double up) Net()
     {
+        var now = DateTime.UtcNow;
+        if ((now - _netAt).TotalMilliseconds is >= 0 and < 450) return _lastNet;
         long rx = 0, tx = 0;
         foreach (var n in NetworkInterface.GetAllNetworkInterfaces())
         {
             if (n.OperationalStatus != OperationalStatus.Up || n.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
             var st = n.GetIPStatistics(); rx += st.BytesReceived; tx += st.BytesSent;
         }
-        var now = DateTime.Now; var dt = (now - _netAt).TotalSeconds;
+        var dt = (now - _netAt).TotalSeconds;
         (double, double) r = _netAt == default || dt <= 0 ? (0, 0) : ((rx - _rx) / dt, (tx - _tx) / dt);
         _rx = rx; _tx = tx; _netAt = now;
-        return r;
+        return _lastNet = (Math.Max(0,r.Item1), Math.Max(0,r.Item2));
     }
 
     public static string Speed(double bps) =>

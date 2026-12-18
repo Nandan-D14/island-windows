@@ -69,6 +69,7 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) => MakeToolWindow();
         Loaded += async (_, _) =>
         {
+            _ = Task.Run(ListenForAgentRequests);
             Stats.Cpu(); Stats.Net();
             OnTick(); PollVolume();
             _tick.Start(); _volPoll.Start();

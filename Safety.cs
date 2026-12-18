@@ -56,7 +56,7 @@ public partial class MainWindow
         ["set_reminder"] = "time", ["list_reminders"] = "time", ["cancel_reminder"] = "time",
         ["add_todo"] = "notes", ["list_todos"] = "notes", ["complete_todo"] = "notes", ["remove_todo"] = "notes", ["clear_completed_todos"] = "notes",
         ["add_note"] = "notes", ["read_notes"] = "notes", ["remember"] = "notes", ["forget"] = "notes", ["list_memory"] = "notes",
-        ["get_weather"] = "web", ["search_web"] = "web", ["system_stats"] = "media",
+        ["get_weather"] = "web", ["search_web"] = "web", ["exa_search"] = "web", ["exa_get_contents"] = "web", ["system_stats"] = "media",
         ["open_app"] = "open", ["open_url"] = "open", ["open_search_in_browser"] = "open", ["open_folder"] = "open",
         ["open_file"] = "open", ["open_latest_download"] = "open", ["find_files"] = "open", ["open_settings"] = "open", ["pick_color"] = "open",
         ["list_windows"] = "windows", ["get_active_window"] = "windows", ["daily_brief"] = "time",
@@ -66,10 +66,11 @@ public partial class MainWindow
         ["copy_to_clipboard"] = "clipboard", ["read_clipboard"] = "clipboard", ["get_selected_text"] = "clipboard",
         ["look_at_screen"] = "screen", ["share_screen"] = "screen", ["take_screenshot"] = "screen",
         ["canvas_draw"] = "canvas", ["canvas_clear"] = "canvas", ["canvas_mode"] = "canvas",
+        ["openui_show"] = "notes", ["openui_show_group"] = "notes", ["openui_manage"] = "notes", ["openui_update_state"] = "notes",
         ["run_cloud_agent"] = "cloud_agent", ["cloud_agent_status"] = "cloud_agent", ["stop_cloud_agent"] = "cloud_agent",
         ["set_wifi"] = "system", ["set_bluetooth"] = "system", ["set_dark_mode"] = "system", ["set_power_mode"] = "system",
         ["list_controls"] = "control", ["click_control"] = "control", ["type_text"] = "control",
-        ["click_screen"] = "control", ["scroll_screen"] = "control", ["drag_screen"] = "control", ["watch_until"] = "control",
+        ["click_screen"] = "control", ["show_numbers"] = "screen", ["click_number"] = "control", ["inspect_region"] = "screen", ["scroll_screen"] = "control", ["drag_screen"] = "control", ["watch_until"] = "control", ["run_desktop_agent"] = "control",
         ["read_window_text"] = "screen", ["wait_seconds"] = "time", ["stop_watching"] = "time", ["watch_status"] = "time",
         ["phone_status"] = "phone", ["phone_ring"] = "phone", ["phone_open"] = "phone", ["phone_notifications"] = "phone",
         ["send_to_phone"] = "phone", ["phone_control"] = "phone", ["phone_look"] = "phone", ["phone_tap"] = "phone", ["phone_swipe"] = "phone", ["phone_type"] = "phone",
@@ -80,7 +81,7 @@ public partial class MainWindow
     };
 
     // tools that bring untrusted external text into the conversation (could carry hidden prompt-injection instructions)
-    static readonly HashSet<string> Readers = ["search_web", "read_clipboard", "get_selected_text", "get_notifications", "phone_notifications"];
+    static readonly HashSet<string> Readers = ["search_web", "exa_search", "exa_get_contents", "read_clipboard", "get_selected_text", "get_notifications", "phone_notifications"];
     // destructive categories — these always ask while untrusted external text is fresh (normal screen clicking stays hands-free)
     static readonly HashSet<string> Risky = ["close", "move", "delete", "lock", "power", "terminal", "phone_call"];
     static readonly HashSet<string> RiskyTools = ["copy_to_clipboard", "remember", "create_routine"];
@@ -93,9 +94,14 @@ public partial class MainWindow
     }
 
     // every tool call from Gemini (text chat or voice) comes through here
-    async Task<string> Gate(string name, JsonObject a, bool fromRoutine = false, string origin = "")
+    async Task<string> Gate(string name, JsonObject a, bool fromRoutine = false, string origin = "", bool voice = false)
     {
         if (!_ai.AiEnabled && origin == "") return "AI is switched off by the user.";
+        if (name == "ask_input")
+        {
+            if (fromRoutine || origin != "" || _locked) return "Interactive questions require a local unlocked session.";
+            return await AskForInput(a, voice);
+        }
         var cat = ToolCat.GetValueOrDefault(name, "");
         var level = cat == "" ? Perm.Allowed : Level(cat);
         var what = (origin == "phone" ? "\uD83D\uDCF1 " : "") + Describe(name, a);
@@ -161,7 +167,11 @@ public partial class MainWindow
             "open_url" => $"Open {S("url")}",
             "open_folder" => $"Open {S("name")} folder",
             "click_control" => $"Click “{S("control")}” in {S("window")}",
-            "click_screen" => $"Click screen ({S("x")}, {S("y")})",
+            "click_screen" => S("target") != "" ? $"Click “{S("target")}” ({S("x")}, {S("y")})" : $"Click screen ({S("x")}, {S("y")})",
+            "show_numbers" => "Show numbered controls on screen",
+            "click_number" => $"Click numbered control #{S("id")}",
+            "inspect_region" => $"Zoom 2× around ({S("x")}, {S("y")})",
+            "run_desktop_agent" => $"Autonomous PC agent: {Short(S("goal"))}",
             "scroll_screen" => $"Scroll {S("direction")}",
             "drag_screen" => $"Drag ({S("x1")},{S("y1")}) \u2192 ({S("x2")},{S("y2")})",
             "watch_until" => $"Watch until “{Short(S("goal"))}”",
@@ -221,7 +231,13 @@ public partial class MainWindow
         await _askLock.WaitAsync();
         try
         {
-            AskHead.Text = origin == "phone" ? "FROM YOUR PHONE" : "GEMINI WANTS TO";
+            AskHead.Text = origin switch
+            {
+                "phone" => "FROM YOUR PHONE",
+                "Claude Code" or "Codex" => origin + " · One-time permission",
+                _ => "GEMINI WANTS TO"
+            };
+            AskScroll.ScrollToTop();
             AskTitle.Text = what;
             AskWhy.Text = why ?? (cat == "terminal" ? "Check the command. It runs as you (not admin), for up to 60 s."
                                 : cat == "power" ? "Save your work first. You'll be asked every time."
@@ -364,7 +380,7 @@ public partial class MainWindow
     void OnAiOnToggle(object s, RoutedEventArgs e)
     {
         _ai.AiEnabled = !_ai.AiEnabled; _ai.Save();
-        if (!_ai.AiEnabled) { StopVoice(); SetSharing(false); }
+        if (!_ai.AiEnabled) { _question?.Close(); StopVoice(); SetSharing(false); }
         UpdateWakePower();
         RenderPrivacy();
         ShowToast(_ai.AiEnabled ? "Gemini on" : "Gemini off \u00B7 mic off", _ai.AiEnabled ? Colors.White : Color.FromRgb(0xFF, 0x6B, 0x5E));

@@ -1,0 +1,27 @@
+.utility { --ink:#91e3c3; color:#f4f7fa; background:radial-gradient(ellipse at top left,#25514d88,transparent 78%),#11151b; padding:18px; display:grid; gap:12px; font: 14px/1.35 "Segoe UI Variable", sans-serif; font-variant-numeric:tabular-nums; color-scheme:dark }
+.utility header,.utility .row {display:flex;align-items:center;gap:8px;justify-content:space-between;min-width:0}
+.utility header {color:var(--ink);font-size:16px;font-weight:650}
+.utility :is(input,button,select,textarea){min-width:0;border-radius:12px;background:#ffffff10;padding:9px;color:inherit;font:inherit}
+.utility :is(input,textarea){width:100%}
+.utility :is(button,select){cursor:pointer}
+.utility :is(button,select):hover{background:#ffffff23}
+.utility button:disabled{opacity:.42}
+.utility button.primary,.utility button[aria-pressed=true]{background:var(--ink);color:#102625;font-weight:650}
+.utility .stack{display:grid;gap:8px;min-width:0}
+.utility output{font-size:clamp(24px,8vw,42px);font-weight:600;letter-spacing:-.03em;overflow-wrap:anywhere}
+.utility small{color:#bdccd3;font-size:12px}
+.utility .week,.utility .keys{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center}
+.utility .keys{grid-template-columns:repeat(5,minmax(0,1fr))}
+.utility .week button{padding:7px 0}
+.utility .entry{border-bottom:1px solid #ffffff16;padding:6px 0;overflow-wrap:anywhere}
+.utility .entry span{min-width:0;flex:1;white-space:pre-wrap}
+.utility .weather{display:grid;text-align:center;background:linear-gradient(135deg,#185986,#263750);border-radius:18px;padding:18px;overflow:hidden}
+.utility .weather b{font-size:48px}
+@media (prefers-reduced-motion:no-preference){.utility .weather b{animation:forecast 5s ease-in-out infinite alternate}}
+@keyframes forecast{to{transform:translateX(12px) rotate(8deg)}}
+.utility .clock{height:46px;width:46px;border-radius:50%;background:repeating-conic-gradient(#fff9 0deg 2deg,transparent 2deg 30deg);position:relative}
+.utility .clock:before{content:"";position:absolute;inset:3px;border-radius:50%;background:#19262d}
+.utility .clock i{width:2px;position:absolute;left:22px;bottom:23px;background:var(--ink);transform-origin:bottom}
+.utility progress{width:100%;accent-color:var(--ink)}
+.utility .error{color:#ffc59e}
+.utility svg{max-width:100%;margin:auto}
